@@ -1,0 +1,100 @@
+.short{display:none}
+.coach .cover img{aspect-ratio:10/3}
+.coach-body{padding:24px 32px 26px;overflow-wrap:anywhere}
+.coach h2{font-size:22px;margin-bottom:6px;letter-spacing:-.02em}
+.coach .primary{width:100%;margin:14px 0 8px}
+.coach .note{line-height:1.6;font-size:13px}
+.coach button:not(.primary),.coach label,.session-bar{font-size:14px;font-weight:600}
+.coach button:disabled{cursor:default}
+.sources,.targets,.session-bar,.memo-controls,#meetingForm,.check,#sceneHeading{display:flex;align-items:center}
+.sources{border-radius:14px;padding:4px;background:#f0f1f8;gap:4px;margin:21px 0 16px}
+.sources button{min-height:40px;color:var(--muted);border-radius:11px;flex:1}
+.sources button[aria-pressed=true]{color:var(--brand);background:white;box-shadow:0 2px 6px #26215c14}
+.targets{gap:14px}
+.targets label{flex:1}
+.coach input:not([type=checkbox]),.coach select,.coach textarea{font-size:16px;font-family:inherit;line-height:1.5;font-weight:500;color:var(--ink);width:100%;background:white;border-radius:12px;padding:10px 12px;border:1px solid #dcdfea;margin-top:6px}
+.coach textarea{resize:vertical}
+.check{margin:17px 0 7px;gap:10px;cursor:pointer}
+.check input{accent-color:var(--brand);height:21px;width:21px;flex:none;margin:0}
+#startSession+.note,#musicReturn+.note,#stopHint{text-align:center;font-size:12px}
+#scenePanel h2,#scenePanel h3{display:flex;align-items:center;gap:8px;font-size:18px}
+#scenePanel .i{color:var(--brand)}
+#sceneList{padding:0 20px;list-style:none}
+#sceneList li{display:flex;align-items:center;gap:16px;color:#4b4e68;font-weight:600;font-size:15px;padding:14px;border-radius:12px}
+#sceneList b{font-size:13px;font-variant-numeric:tabular-nums;color:#878ea6}
+#sceneList li.active,#sceneList li.active b{background:var(--tint);color:var(--brand)}
+#sceneList li.done b{color:#13815f}
+#usage{margin:14px 26px 26px;border-top:1px solid var(--line);padding-top:22px}
+#usage h3{font-size:15px}
+#usage p{font-size:13px;color:#666c81;line-height:1.75;margin-top:10px}
+#aiSetup{border-bottom:1px solid var(--line);padding-bottom:16px;margin-bottom:16px}
+.optional{font-size:12px;color:#777c92;font-weight:500}
+.memo-controls{justify-content:space-between;color:var(--brand)}
+.memo-controls button{min-height:40px}
+#clearMemo{color:#a93649}
+#aiStatus:not(:empty),#audioStatus:not(:empty){border-radius:12px;background:#f5f5fe;padding:12px;margin:10px 0}
+#aiAuth{margin:12px 0}
+#setupError:not(:empty){color:#a52745;margin-top:12px;font-size:14px}
+.session-bar{justify-content:space-between}
+#progressCount{font-size:20px;letter-spacing:.025em;margin-left:4px;font-variant-numeric:tabular-nums}
+#stopSession{color:#ae304b;background:#ffeff3;border-radius:24px;height:43px;padding:0 16px}
+#stopSession span{width:11px;height:11px;background:currentColor;border-radius:3px}
+#meetingProgress{width:100%;display:block;appearance:none;border:none;height:6px;accent-color:var(--brand);border-radius:8px;background:#eeeff6;margin:14px 0 20px;overflow:hidden}
+#meetingProgress::-webkit-progress-bar{background:#eeeff6}
+#meetingProgress::-webkit-progress-value{background:var(--brand)}
+#meetingProgress::-moz-progress-bar{background:var(--brand)}
+#topic{color:var(--brand);font-size:14px;font-weight:650}
+#replay{font-size:22px;line-height:1.35;font-weight:700;text-align:left;width:100%;justify-content:space-between;min-height:48px;margin:4px 0 8px;gap:16px}
+#replay svg{color:var(--brand);background:var(--tint);padding:10px;border-radius:50%;width:42px;height:42px}
+#challenge{font-weight:600;font-size:16px;line-height:1.65}
+#meetingMic.active{background:#bf3e59}
+#meetingForm{gap:6px;margin:6px 0}
+#meetingForm input{min-width:0;margin:0}
+#meetingForm button{min-height:46px;background:var(--tint);color:var(--brand);padding-inline:17px;border-radius:12px;white-space:nowrap}
+#meetingResult:not(:empty){margin:14px 0 6px;border-radius:14px;padding:12px;background:#fff4eb;font-size:14px;white-space:pre-line}
+#meetingResult.correct:not(:empty){background:#e1f7ee;color:#156348}
+#meetingResult.busy{background:#f3f3fb}
+#showHint{font-size:14px;margin:4px auto}
+#showHint summary{cursor:pointer;color:var(--brand);font-weight:600;padding:11px 0}
+#countdown{padding:10px 0;text-align:center;font-weight:600;font-variant-numeric:tabular-nums;color:var(--brand)}
+#sessionDone{text-align:center}
+.success-icon{width:62px;height:62px;padding:13px;border-radius:50%;background:#e1f7ee;color:#13815f;margin:4px auto 16px}
+#lastReply,#replayReply{font-size:17px;min-height:48px}
+#summaryText{color:var(--muted);font-size:14px;white-space:pre-line}
+#musicReturn{display:flex;align-items:center;justify-content:center;gap:10px;text-decoration:none;background:#22243a}
+#restartSession{margin-top:8px}
+@media(max-width:1020px){
+ nav button{padding-inline:14px}
+ .short{display:inline}.wide{display:none}
+}
+@media(max-width:800px){
+ nav button{font-size:13px;padding-inline:3px;gap:5px}
+ nav .i{width:17px;height:17px}
+ .coach-body{padding:18px 20px 20px}
+ .coach h2{font-size:20px}
+ .coach .note{font-size:12px}
+ .coach button:not(.primary),.coach label{font-size:13px}
+ #replay{font-size:19px}
+ .sources{margin:16px 0}
+ .check{margin-top:14px}
+ #sceneList{padding-inline:10px}
+ #sceneList li{padding:11px}
+ #usage{margin-inline:18px}
+}
+@media(max-width:365px){nav button{font-size:12px}.coach-body{padding-inline:14px}}
+#memoDetails{border-top:1px solid var(--line);margin:6px 0}
+#memoDetails summary{font-size:14px;font-weight:600;cursor:pointer;padding:12px 0;color:var(--brand)}
+.recording{display:flex;align-items:center;gap:8px;margin:10px 0}
+.recording select{margin:0;width:38%}
+.recording button{flex:1;border-radius:12px;background:var(--tint);color:var(--brand);min-height:46px}
+.recording button[aria-pressed=true]{background:#ffeff3;color:#ae304b}
+#localNote{margin-bottom:14px}
+#meetingMic[hidden]+form{margin-top:16px}
+#sceneList{overflow-wrap:anywhere}
+#modelAnswer,#lastReply,#replayReply{text-align:left;line-height:1.6}
+#meetingMic span,#modelAnswer span,#replayReply span,#lastReply span,#promptLine{min-width:0}
+#sceneList:not(:empty)+#emptyScenes{display:none}
+#emptyScenes{margin:6px 26px 20px;font-size:14px;color:var(--muted)}
+#startSession+.note{text-wrap:balance}
+#working{font-size:15px;color:var(--brand);text-align:center;margin-block:32px}
+#sessionLive #countdown{white-space:nowrap}

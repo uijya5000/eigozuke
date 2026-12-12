@@ -1,3 +1,4 @@
+import { initCoach } from './periodic.js'
 import phrases from './phrases.js'
 import { matches, recognize, voiceAvailable } from './voice.js'
 
@@ -39,6 +40,7 @@ function statistics() {
   const stats = prefs.stats
   $('daily').textContent = $('total').textContent = clock(stats.seconds)
   $('count').textContent = stats.attempts + ' 回'
+  $('meetingHits').textContent = (stats.meetingHits ?? 0) + ' 問'
   $('hits').textContent = stats.hits + ' 回'
   $('average').textContent = stats.measured ? (stats.latencySum / stats.measured).toFixed(1) + ' 秒' : '—'
   return stats
@@ -189,6 +191,7 @@ audio.onplay = playState
 audio.onplaying = () => { if (!training) lastTick = performance.now(); playState() }
 audio.onwaiting = audio.onpause = settle
 audio.ontimeupdate = () => {
+  if (inMeeting) return
   if (training) { checkClip(); return }
   if (pendingPosition != null || audio.seeking || finished) return
   if (lastTick != null) account()
@@ -203,6 +206,7 @@ audio.ontimeupdate = () => {
 }
 audio.onended = () => {
   settle()
+  if (inMeeting) return
   if (training) { stopClip(); return }
   if (prefs.repeat) select(prefs.repeat === 2 ? index : 0, true)
   else {
@@ -251,6 +255,7 @@ $('repeat').onclick = () => {
 $('showEnglish').onchange = () => { prefs.english = $('showEnglish').checked; settings(); updateQueue() }
 
 function showDialog(record) {
+  coach.pause()
   stopVoice()
   statistics()
   $('heading').textContent = record ? '今日の学習記録' : '設定'
@@ -297,17 +302,39 @@ function resetPractice() {
   $('en').textContent = ''
   $('en').classList.remove('waiting')
 }
-function changeMode(speak) {
-  if (training === speak) return
+let inMeeting = false
+const coach = initCoach({
+  toast, onCorrect() {
+    const stats = statistics()
+    stats.meetingHits = (stats.meetingHits ?? 0) + 1
+    statistics()
+    save()
+  }
+})
+function changeMode(mode) {
+  const speak = mode === 'speak'
+  const meeting = mode === 'meeting'
+  if (training === speak && meeting === inMeeting) return
+  if (inMeeting) coach.stop()
+  inMeeting = meeting
+  $('standardPlayer').hidden = $('standardQueue').hidden = meeting
+  $('coach').hidden = $('scenePanel').hidden = !meeting
+  press($('meeting'), meeting)
+  const url = new URL(location.href)
+  if (meeting) url.searchParams.set('mode', 'meeting')
+  else url.searchParams.delete('mode')
+  history.replaceState(null, '', url)
   settle()
   resetPractice()
   training = speak
   document.body.classList.toggle('training', speak)
   $('training').hidden = !speak
   $('listening').hidden = speak
-  press($('listen'), !speak)
+  press($('listen'), !speak && !meeting)
   press($('speak'), speak)
-  select(index)
+  if (meeting) {
+    if ('mediaSession' in navigator) navigator.mediaSession.metadata = null
+  } else select(index)
 }
 function review(text, latency) {
   stopVoice()
@@ -334,8 +361,9 @@ function review(text, latency) {
   $('en').textContent = current().english
   $('advance').textContent = index === phrases.length - 1 ? '最初の問題へ' : '次の問題'
 }
-$('listen').onclick = () => changeMode(false)
-$('speak').onclick = () => changeMode(true)
+$('listen').onclick = () => changeMode('listen')
+$('speak').onclick = () => changeMode('speak')
+$('meeting').onclick = () => changeMode('meeting')
 $('promptAudio').onclick = () => clip(false)
 $('example').onclick = () => clip(true)
 $('retry').onclick = resetPractice
@@ -365,10 +393,10 @@ $('mic').onclick = () => {
 }
 
 if ('mediaSession' in navigator) {
-  const actions = { play: () => { if (!training) play() }, pause: () => audio.pause(),
+  const actions = { play: () => { if (!training && !inMeeting) play() }, pause: () => audio.pause(),
     previoustrack: () => skip(-1), nexttrack: () => skip(1) }
   for (const [name, handler] of Object.entries(actions)) {
-    try { navigator.mediaSession.setActionHandler(name, handler) } catch { /* Optional on iOS. */ }
+    try { navigator.mediaSession.setActionHandler(name, () => { if (!inMeeting) handler() }) } catch { /* Optional on iOS. */ }
   }
 }
 document.addEventListener('visibilitychange', () => {
@@ -389,3 +417,5 @@ statistics()
 settings()
 updateTrack()
 if (audio.readyState >= 1) seek(position)
+
+if (new URL(location.href).searchParams.get('mode') === 'meeting') changeMode('meeting')

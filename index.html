@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>えいご漬け｜聞き流しと反射トレーニング</title>
+<title>えいご漬け｜聞き流し・反射練習・定期出題</title>
 <meta name="description" content="日本語のあとに3秒考えて、お手本の英語を2回。通勤や散歩の途中でできる、仕事と日常の10フレーズ。">
 <meta name="theme-color" content="#f5f6fb">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -11,6 +11,7 @@
 <link rel="apple-touch-icon" href="icon.png">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="periodic.css">
 <script type="module" src="player.js"></script>
 </head>
 <body>
@@ -35,7 +36,8 @@
   <h1><svg class="logo" viewBox="0 0 36 36" aria-hidden="true"><path d="M3 16v5m7-11v16m8-10v14M26 6v18m7-11v7" stroke-width="5.2" stroke-linecap="round" stroke="currentColor"/><circle fill="#ff855f" cx="18" cy="8.5" r="3.1"/></svg>えいご漬け</h1>
   <nav aria-label="学習モード">
    <button id="listen" aria-pressed="true"><svg class="i"><use href="#headset"/></svg>聞き流し</button>
-   <button id="speak" aria-pressed="false"><svg class="i"><use href="#microphone"/></svg>反射トレーニング</button>
+   <button id="speak" aria-pressed="false"><svg class="i"><use href="#microphone"/></svg><span class="wide">反射トレーニング</span><span class="short">反射練習</span></button>
+   <button id="meeting" aria-pressed="false"><svg class="i"><use href="#clock"/></svg>定期出題</button>
   </nav>
   <div class="tools">
    <button id="stats" aria-label="今日の学習記録"><svg class="i"><use href="#clock"/></svg>今日 <b id="daily">0:00</b></button>
@@ -44,7 +46,7 @@
  </div>
 </header>
 <main>
- <article class="player panel" aria-label="学習プレイヤー">
+ <article id="standardPlayer" class="player panel" aria-label="学習プレイヤー">
   <div class="cover">
    <img src="sea.svg" width="1000" height="436" alt="青い海の上を走るオレンジ色の電車">
    <span class="counter"><b id="number">01</b> / 10</span>
@@ -93,7 +95,7 @@
    <noscript>このアプリを使うにはJavaScriptを有効にしてください。</noscript>
   </div>
  </article>
- <section class="queue panel">
+ <section id="standardQueue" class="queue panel">
   <div class="queue-head">
    <h2><svg class="i"><use href="#list"/></svg>フレーズ一覧</h2>
    <button id="favorites" aria-pressed="false"><svg class="i"><use href="#heart"/></svg>お気に入り</button>
@@ -101,6 +103,107 @@
   <ol id="tracks"></ol>
   <p id="empty" hidden>フレーズのハートを押すと、ここに表示されます。</p>
  </section>
+ <article class="panel coach" id="coach" aria-label="会議英語の定期出題" hidden>
+ <div class="cover"><img src="meeting.svg" width="1000" height="300" alt="オンライン会議中のデスク"></div>
+ <div class="coach-body">
+  <div id="sessionSetup">
+   <h2>会議の英語を、少しずつ</h2>
+   <p class="note">画面を開いている間、目標に届くまで声で出題します。</p>
+   <div class="sources" role="group" aria-label="問題の種類">
+    <button id="localSource" aria-pressed="true">収録済みの会議</button>
+    <button id="aiSource" aria-pressed="false">AIで作問</button>
+   </div>
+   <section id="aiSetup" hidden>
+    <label for="minutes">会議メモ・議事録 <span class="optional">任意</span></label>
+    <textarea id="minutes" rows="4" maxlength="6000" placeholder="議事録を貼り付けるか、下の音声メモを使えます。空欄なら一般的な会議を題材にします。" autocomplete="off" spellcheck="false"></textarea>
+    <div class="memo-controls"><button id="saveMemo">この端末に保存</button><button id="clearMemo">メモを消去</button></div>
+    <p class="note" id="memoStatus" role="status"></p>
+    <details id="memoDetails">
+     <summary>会議の音声を文字にする</summary>
+     <p class="note">会議中の短いやり取りをメモ欄に追記します。ブラウザの提供元へ音声が送られる場合があります。無音や画面切り替えで終了することがあります。</p>
+     <label class="check"><input type="checkbox" id="memoConsent"><span>参加者全員から音声認識の許可を得ました</span></label>
+     <div class="recording">
+      <select id="memoLanguage" aria-label="会議の言語"><option value="ja-JP">日本語</option><option value="en-US">英語</option></select>
+      <button id="memoRecord" aria-pressed="false">音声メモを開始</button>
+     </div>
+     <p id="recordStatus" class="note" role="status"></p>
+    </details>
+    <p class="note" id="aiStatus" role="status"></p>
+    <div id="aiAuth" hidden>
+     <label for="pass">練習用パスワード</label>
+     <input type="password" id="pass" autocomplete="off" placeholder="APIキーは入力しないでください">
+     <label class="check"><input type="checkbox" id="allowAI"><span>メモと回答文を作問・採点のためにOpenAIへ送ることに同意します。</span></label>
+    </div>
+    <p class="note">共有の許可がある内容だけを使い、氏名や機密情報は除いてください。AIの利用にはAPI料金がかかります。</p>
+   </section>
+   <p class="note" id="localNote">登録済みのお手本や言い換えに一致すると正解です。</p>
+   <div class="targets">
+    <label>出題間隔<select id="interval"><option value="10">10秒</option><option value="30">30秒</option><option value="60" selected>1分</option><option value="180">3分</option><option value="300">5分</option><option value="600">10分</option><option value="900">15分</option><option value="1800">30分</option></select></label>
+    <label>目標の正解数<select id="goal"><option value="1">1問</option><option value="3" selected>3問</option><option value="5">5問</option><option value="10">10問</option></select></label>
+   </div>
+   <label class="check" id="autoOption"><input type="checkbox" id="autoMic"><span>問題のあとに自動でマイクをオン</span></label>
+   <p class="note" id="voiceNote">回答ごとに最長9秒間、音声を認識します。音声がブラウザの提供元へ送信される場合があります。</p>
+   <p id="setupError" role="alert"></p>
+   <button class="primary" id="startSession"><svg class="i"><use href="#play"/></svg><span>定期出題を始める</span></button>
+   <p class="note">1問目はすぐに流れます。先に音楽を止めてください。</p>
+  </div>
+  <div id="sessionLive" hidden>
+   <div class="session-bar">
+    <b>正解 <span id="progressCount"></span></b>
+    <button id="stopSession"><span></span>停止</button>
+   </div>
+   <progress id="meetingProgress" value="0" max="3" aria-label="目標までの正解数"></progress>
+   <div id="paused" hidden>
+    <h2>一時停止中</h2>
+    <p class="note">音声とタイマーを止めました。再開すると、問題を読み上げます。</p>
+    <button class="primary" id="resume">出題を再開する</button>
+   </div>
+   <div id="working" hidden role="status">AIが会議の問題を作成中です…</div>
+   <div id="question" hidden>
+    <div id="topic"></div>
+    <button id="replay" aria-label="問題を聞き直す"><span id="promptLine" lang="en"></span><svg class="i"><use href="#sound"/></svg></button>
+    <p id="challenge"></p>
+    <p id="meetingResult" role="status"></p>
+    <div id="answerPanel">
+     <button class="primary" id="meetingMic"><svg class="i"><use href="#microphone"/></svg><span>英語で答える</span></button>
+     <form id="meetingForm"><input type="text" id="meetingInput" lang="en" maxlength="300" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="英語を入力" aria-label="会議への回答"><button type="submit">回答</button></form>
+     <details id="showHint">
+      <summary>ヒントとお手本</summary>
+      <p id="tip"></p><button id="modelAnswer" class="link"><svg class="i"><use href="#sound"/></svg><span lang="en"></span></button>
+     </details>
+    </div>
+    <div id="waitPanel" hidden>
+     <button id="replayReply" class="link"><span id="lineReply" lang="en"></span><svg class="i"><use href="#sound"/></svg></button>
+     <button class="primary" id="askNow">すぐに次の問題へ</button>
+    </div>
+    <p class="note" id="countdown"></p>
+    <p class="note" id="stopHint">音声入力中は「Stop」または「止めて」で終了できます。認識されない場合は「停止」を押してください。</p>
+   </div>
+  </div>
+  <div id="sessionDone" hidden>
+   <svg class="success-icon i" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12l5 5L20 7"/></svg>
+   <h2 id="scoreTitle"></h2>
+   <p id="summaryText"></p>
+   <button class="link" id="lastReply"><span lang="en"></span><svg class="i"><use href="#sound"/></svg></button>
+   <a class="primary" id="musicReturn" href="https://music.youtube.com/" target="_blank" rel="noopener noreferrer"><svg class="i"><use href="#headset"/></svg>YouTube Music を開く</a>
+   <p class="note">音楽は移動先で再生してください。</p>
+   <button class="link" id="restartSession">もう一度設定する</button>
+  </div>
+  <p class="note" id="audioStatus" role="status"></p>
+ </div>
+ <audio id="questionAudio" playsinline preload="none"></audio>
+</article>
+<aside class="panel" id="scenePanel" hidden>
+ <div class="queue-head"><h2><svg class="i"><use href="#list"/></svg><span id="sceneHeading">会議のシーン</span></h2></div>
+ <ol id="sceneList"></ol>
+ <div id="usage">
+  <h3>歩きながら使うときは</h3>
+  <p>イヤホンをつなぎ、自動マイクをオンにして開始します。マイクが開かない場合は「英語で答える」を押して許可してください。</p>
+  <p>答えが出なければ、同じ問題がまた流れます。正解すると次の問題へ進み、目標を達成すると終了します。</p>
+  <p>音声メモは自分で開始したときだけ文字にします。別アプリへの切り替えや画面ロックで一時停止します。</p>
+ </div>
+</aside>
+
 </main>
 <dialog id="dialog" aria-labelledby="heading">
  <div class="dialog-head"><h2 id="heading"></h2><button class="icon" id="close" aria-label="閉じる"><svg class="i"><use href="#cross"/></svg></button></div>
@@ -114,7 +217,7 @@
  </div>
  <div id="report" hidden>
   <p>このブラウザでの今日の記録です。</p>
-  <dl><dt>聞き流し</dt><dd id="total"></dd><dt>反射トレーニング</dt><dd id="count"></dd><dt>例文・言い換えと一致</dt><dd id="hits"></dd><dt>平均反応時間</dt><dd id="average"></dd></dl>
+  <dl><dt>聞き流し</dt><dd id="total"></dd><dt>反射トレーニング</dt><dd id="count"></dd><dt>例文・言い換えと一致</dt><dd id="hits"></dd><dt>定期出題の正解数</dt><dd id="meetingHits"></dd><dt>平均反応時間</dt><dd id="average"></dd></dl>
   <p>反応時間は音声認識の開始から声を検出するまでの目安です。検出に対応した場合のみ集計します。回答は登録した表現と照合します。</p>
  </div>
 </dialog>

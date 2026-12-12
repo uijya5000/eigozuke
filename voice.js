@@ -33,12 +33,21 @@ const errors = {
 
 // Call from the tap handler. Some browsers require a fresh gesture for every start.
 export function recognize({ onStart, onEnd }) {
+  return captureSpeech({
+    onStart,
+    onResult: result => onEnd({ ...result, error: '' }),
+    onError: error => onEnd({ text: '', latency: null, error }),
+  }, 6000)
+}
+
+// One utterance only. Permission prompts and transcription do not count as answer time.
+export function captureSpeech({ onStart, onResult, onError }, limitMs) {
   let recognition, timer, started
   let latency = null
   let finished = false
   const page = globalThis.document
 
-  function finish(error, text = '', canceled = false) {
+  function cancel() {
     if (finished) return
     finished = true
     clearTimeout(timer)
@@ -48,11 +57,16 @@ export function recognize({ onStart, onEnd }) {
       recognition.onresult = recognition.onerror = recognition.onend = null
       try { recognition.abort() } catch { /* Already inactive. */ }
     }
-    if (!canceled) onEnd({ text, latency: error ? null : latency, error })
+  }
+
+  function fail(message, fatal = true) {
+    if (finished) return
+    cancel()
+    onError(message, fatal)
   }
 
   function checkVisibility() {
-    if (page.hidden) finish('画面を離れたため、音声認識を終了しました。')
+    if (page.hidden) fail('画面を離れたため、音声認識を終了しました。')
   }
 
   function begin() {
@@ -61,13 +75,17 @@ export function recognize({ onStart, onEnd }) {
     clearTimeout(timer)
     timer = setTimeout(() => {
       // Stop capture, leaving a short window for the service's final result.
-      timer = setTimeout(() => finish(noSpeech), 3000)
-      try { recognition.stop() } catch { finish(unavailable) }
-    }, 6000)
+      timer = setTimeout(() => fail(noSpeech, false), 3000)
+      try { recognition.stop() } catch { fail(unavailable) }
+    }, limitMs)
     onStart()
   }
 
   try {
+    if (page?.hidden) {
+      queueMicrotask(() => fail('画面を開いてから音声認識を始めてください。'))
+      return cancel
+    }
     const Recognition = speechAPI()
     recognition = new Recognition()
     recognition.lang = 'en-US'
@@ -82,18 +100,20 @@ export function recognize({ onStart, onEnd }) {
     }
     recognition.onresult = event => {
       const text = Array.from(event.results, result => result[0]?.transcript ?? '').join(' ').trim()
-      if (text) finish('', text)
-      else finish(noSpeech)
+      if (finished) return
+      if (!text) return fail(noSpeech, false)
+      cancel()
+      onResult({ text, latency })
     }
-    recognition.onerror = event => finish(errors[event.error] ?? unavailable)
-    recognition.onend = () => finish(noSpeech)
+    recognition.onerror = event => fail(errors[event.error] ?? unavailable, event.error !== 'no-speech')
+    recognition.onend = () => started === undefined ? fail(unavailable) : fail(noSpeech, false)
     page?.addEventListener('visibilitychange', checkVisibility)
-    timer = setTimeout(() => finish(unavailable), 15000)
+    timer = setTimeout(() => fail(unavailable), 15000)
     recognition.start()
   } catch (error) {
     // Let the caller receive the cancel function before reporting a startup error.
-    queueMicrotask(() => finish(error.name === 'NotAllowedError' ? denied : unavailable))
+    queueMicrotask(() => fail(error.name === 'NotAllowedError' ? denied : unavailable))
   }
 
-  return () => finish('', '', true)
+  return cancel
 }
