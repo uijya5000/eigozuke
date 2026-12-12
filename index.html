@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>えいご漬け｜聞き流しと反射トレーニング</title>
+<meta name="description" content="日本語のあとに3秒考えて、お手本の英語を2回。通勤や散歩の途中でできる、仕事と日常の10フレーズ。">
+<meta name="theme-color" content="#f5f6fb">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<link rel="icon" href="icon.png">
+<link rel="apple-touch-icon" href="icon.png">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="stylesheet" href="style.css">
+<script type="module" src="player.js"></script>
+</head>
+<body>
+<svg xmlns="http://www.w3.org/2000/svg" class="symbols" aria-hidden="true">
+ <symbol id="headset" viewBox="0 0 24 24"><path d="M3 16v-4a9 9 0 1 1 18 0v4"/><rect x="3" y="12" width="5" height="9" rx="2"/><rect x="16" y="12" width="5" height="9" rx="2"/></symbol>
+ <symbol id="microphone" viewBox="0 0 24 24"><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 11v1a7 7 0 0 0 14 0v-1M12 19v3M9 22h6"/></symbol>
+ <symbol id="clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.5"/><path d="M12 6v6l4 2"/></symbol>
+ <symbol id="gear" viewBox="0 0 24 24"><path d="m9.4 4.1.6-2h4l.6 2 2.7 1.6 2.1-.4 2 3.5-1.5 1.6v3.2l1.5 1.6-2 3.5-2.1-.4-2.7 1.6-.6 2h-4l-.6-2-2.7-1.6-2.1.4-2-3.5 1.5-1.6v-3.2L2.6 8.8l2-3.5 2.1.4z"/><circle cx="12" cy="12" r="3.5"/></symbol>
+ <symbol id="heart" viewBox="0 0 24 24"><path d="M12 21C10 19 2 14.2 2 8.7a5.5 5.5 0 0 1 10-3.1 5.5 5.5 0 0 1 10 3.1C22 14.2 14 19 12 21Z"/></symbol>
+ <symbol id="play" viewBox="0 0 24 24"><path d="M6 4.6Q6 2 8.4 3.5L20 10.6Q22 12 20 13.4L8.4 20.5Q6 22 6 19.4Z" fill="currentColor" stroke="none"/></symbol>
+ <symbol id="pause" viewBox="0 0 24 24"><path d="M8 5v14m8-14v14" stroke-width="4.5"/></symbol>
+ <symbol id="skip" viewBox="0 0 24 24"><path d="M4 5.4Q4 3 6 4.4l10 6.4q1.6 1.2 0 2.4L6 19.6q-2 1.4-2-1Z" fill="currentColor" stroke="none"/><path d="M19.4 5v14" stroke-width="2.8"/></symbol>
+ <symbol id="loop" viewBox="0 0 24 24"><path d="M17 2.5 21 6.5l-4 4M21 6.5H7a4.5 4.5 0 0 0-4.5 4.6m4.5 10.4-4-4 4-4m-4 4h14a4.5 4.5 0 0 0 4.5-4.6"/></symbol>
+ <symbol id="list" viewBox="0 0 24 24"><path d="M8 6h13M8 12h13M8 18h13M3 6h.3M3 12h.3M3 18h.3"/></symbol>
+ <symbol id="wave" viewBox="0 0 24 24"><path d="M3 10v4m4.5-8v12M12 3v18m4.5-14v10M21 10v4" stroke-width="2.4"/></symbol>
+ <symbol id="cross" viewBox="0 0 24 24"><path d="M5 5l14 14M5 19 19 5"/></symbol>
+ <symbol id="sound" viewBox="0 0 24 24"><path d="M3 9h4l5-4v14l-5-4H3ZM16 8q4 4 0 8m3-11q7 7 0 14"/></symbol>
+ <symbol id="arrow" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></symbol>
+</svg>
+<header>
+ <div class="header-inner">
+  <h1><svg class="logo" viewBox="0 0 36 36" aria-hidden="true"><path d="M3 16v5m7-11v16m8-10v14M26 6v18m7-11v7" stroke-width="5.2" stroke-linecap="round" stroke="currentColor"/><circle fill="#ff855f" cx="18" cy="8.5" r="3.1"/></svg>えいご漬け</h1>
+  <nav aria-label="学習モード">
+   <button id="listen" aria-pressed="true"><svg class="i"><use href="#headset"/></svg>聞き流し</button>
+   <button id="speak" aria-pressed="false"><svg class="i"><use href="#microphone"/></svg>反射トレーニング</button>
+  </nav>
+  <div class="tools">
+   <button id="stats" aria-label="今日の学習記録"><svg class="i"><use href="#clock"/></svg>今日 <b id="daily">0:00</b></button>
+   <button class="icon" id="settings" aria-label="設定"><svg class="i"><use href="#gear"/></svg></button>
+  </div>
+ </div>
+</header>
+<main>
+ <article class="player panel" aria-label="学習プレイヤー">
+  <div class="cover">
+   <img src="sea.svg" width="1000" height="436" alt="青い海の上を走るオレンジ色の電車">
+   <span class="counter"><b id="number">01</b> / 10</span>
+   <button class="icon" id="save" aria-label="お気に入りに追加" aria-pressed="false"><svg class="i"><use href="#heart"/></svg></button>
+  </div>
+  <div class="body">
+   <div class="prompt">
+    <h2 id="jp"></h2>
+    <p id="en" lang="en"></p>
+   </div>
+   <div id="listening">
+    <div class="rail">
+     <input type="range" id="seek" min="0" max="1000" value="0" aria-label="フレーズの再生位置">
+     <div><time id="current">0:00</time><time id="duration"></time></div>
+    </div>
+    <div class="controls">
+     <button class="icon" id="repeat" aria-pressed="false" aria-label="リピートなし"><svg class="i"><use href="#loop"/></svg></button>
+     <button class="icon skip prev" id="prev" aria-label="前のフレーズ"><svg class="i"><use href="#skip"/></svg></button>
+     <button id="toggle" aria-label="再生"><svg class="i"><use href="#play"/></svg></button>
+     <button class="icon skip" id="next" aria-label="次のフレーズ"><svg class="i"><use href="#skip"/></svg></button>
+     <button class="icon" id="speed" aria-label="再生速度">1.0×</button>
+    </div>
+    <div class="steps" aria-label="再生順">
+     <span>日本語</span><svg class="i"><use href="#arrow"/></svg><span>3秒考える</span><svg class="i"><use href="#arrow"/></svg><span>英語</span><svg class="i"><use href="#arrow"/></svg><span>英語</span>
+    </div>
+   </div>
+   <section id="training" hidden>
+    <button id="promptAudio" class="link"><svg class="i"><use href="#sound"/></svg>日本語を聞く</button>
+    <div id="practice">
+     <button class="primary" id="mic"><svg class="i"><use href="#microphone"/></svg><span>英語で答える</span></button>
+     <p class="note" id="privacy">音声認識時にブラウザの提供元へ音声が送信される場合があります。</p>
+     <p role="status" id="message"></p>
+     <form id="typed">
+      <input id="answer" type="text" inputmode="text" lang="en" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="300" placeholder="文字で回答する" aria-label="英語の回答">
+      <button type="submit">判定</button>
+     </form>
+     <button id="reveal" class="link">お手本を見る</button>
+    </div>
+    <div id="feedback" hidden aria-live="polite">
+     <b id="verdict"></b>
+     <p id="response"></p>
+     <button id="example" class="link"><svg class="i"><use href="#sound"/></svg>お手本を聞く</button>
+     <div class="actions"><button id="retry">もう一度</button><button class="primary" id="advance">次の問題</button></div>
+    </div>
+   </section>
+   <noscript>このアプリを使うにはJavaScriptを有効にしてください。</noscript>
+  </div>
+ </article>
+ <section class="queue panel">
+  <div class="queue-head">
+   <h2><svg class="i"><use href="#list"/></svg>フレーズ一覧</h2>
+   <button id="favorites" aria-pressed="false"><svg class="i"><use href="#heart"/></svg>お気に入り</button>
+  </div>
+  <ol id="tracks"></ol>
+  <p id="empty" hidden>フレーズのハートを押すと、ここに表示されます。</p>
+ </section>
+</main>
+<dialog id="dialog" aria-labelledby="heading">
+ <div class="dialog-head"><h2 id="heading"></h2><button class="icon" id="close" aria-label="閉じる"><svg class="i"><use href="#cross"/></svg></button></div>
+ <div id="preferences" hidden>
+  <label>再生速度<select id="rate" aria-label="再生速度を選択"></select></label>
+  <label>再生前から英語を表示<input type="checkbox" id="showEnglish"></label>
+  <p id="offline"></p>
+  <h3>iPhoneで使うには</h3>
+  <p>Safariの共有メニューで「ホーム画面に追加」を選びます。再生はタップで始まります。AirPodsの接続による自動開始には対応していません。</p>
+  <p>再生速度を変えると、考える時間も変わります。通常の1.0倍で3秒です。</p>
+ </div>
+ <div id="report" hidden>
+  <p>このブラウザでの今日の記録です。</p>
+  <dl><dt>聞き流し</dt><dd id="total"></dd><dt>反射トレーニング</dt><dd id="count"></dd><dt>例文・言い換えと一致</dt><dd id="hits"></dd><dt>平均反応時間</dt><dd id="average"></dd></dl>
+  <p>反応時間は音声認識の開始から声を検出するまでの目安です。検出に対応した場合のみ集計します。回答は登録した表現と照合します。</p>
+ </div>
+</dialog>
+<div id="toast" role="status" hidden></div>
+<audio id="audio" src="lesson.m4a" preload="auto" playsinline></audio>
+</body>
+</html>

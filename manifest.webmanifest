@@ -1,0 +1,11 @@
+{
+  "name":"えいご漬け",
+  "short_name":"えいご漬け",
+  "lang":"ja",
+  "start_url":"./",
+  "scope":"./",
+  "display":"standalone",
+  "background_color":"#f5f6fb",
+  "theme_color":"#f5f6fb",
+  "icons":[{"src":"./icon.png","sizes":"1024x1024","type":"image/png"}]
+}
