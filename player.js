@@ -1,9 +1,13 @@
 import { initCoach } from './periodic.js'
-import phrases from './phrases.js'
+import basePhrases from './phrases.js'
+import { initDecks } from './decks.js'
+import { devicePlayer } from './phrase-speech.js'
 import { matches, recognize, voiceAvailable } from './voice.js'
 
 const $ = id => document.getElementById(id)
-const audio = $('audio')
+const nativeAudio = $('audio')
+let audio = nativeAudio, audioURL, activeDeck
+let phrases = basePhrases, rows
 const pad = n => String(n).padStart(2, '0')
 const clock = seconds => Math.floor(seconds / 60) + ':' + pad(Math.floor(seconds % 60))
 const day = () => new Date().toDateString()
@@ -54,25 +58,28 @@ function favorite(i) {
   updateQueue()
 }
 
-const rows = phrases.map((p, i) => {
-  const row = document.createElement('li')
-  row.innerHTML = '<button class="choose"><span class="order"></span><span class="lines"><strong></strong><small lang="en"></small></span></button><button class="favorite icon"><svg class="i"><use href="#heart"/></svg></button>'
-  row.querySelector('strong').textContent = p.japanese
-  row.querySelector('small').textContent = p.english
-  row.querySelector('.choose').onclick = () => {
-    select(i, !training)
-    if (matchMedia('(max-width:800px)').matches) window.scrollTo(0, 0)
-  }
-  row.querySelector('.favorite').onclick = () => favorite(i)
-  $('tracks').append(row)
-  return row
-})
+function buildRows() {
+  $('tracks').replaceChildren()
+  rows = phrases.map((p, i) => {
+    const row = document.createElement('li')
+    row.innerHTML = '<button class="choose"><span class="order"></span><span class="lines"><strong></strong><small lang="en"></small></span></button><button class="favorite icon"><svg class="i"><use href="#heart"/></svg></button>'
+    row.querySelector('strong').textContent = p.japanese
+    row.querySelector('small').textContent = p.english
+    row.querySelector('.choose').onclick = () => {
+      select(i, !training)
+      if (matchMedia('(max-width:800px)').matches) window.scrollTo(0, 0)
+    }
+    row.querySelector('.favorite').onclick = () => favorite(i)
+    $('tracks').append(row)
+    return row
+  })
+}
 
 function updateQueue() {
   press($('favorites'), filtering)
   press($('save'), selected(index))
   setLabel($('save'), selected(index) ? 'お気に入りから外す' : 'お気に入りに追加')
-  $('empty').hidden = !filtering || prefs.favorites.length > 0
+  $('empty').hidden = !filtering || phrases.some((_, i) => selected(i))
   rows.forEach((row, i) => {
     const active = i === index
     row.hidden = filtering && !selected(i)
@@ -87,16 +94,36 @@ function updateQueue() {
   })
 }
 
+function updatePoint() {
+  const p = current()
+  const show = p.point && (!training || !$('feedback').hidden)
+  $('phrasePoint').hidden = !show
+  $('pointText').textContent = show ? p.point : ''
+  const source = show && activeDeck?.sources[p.sourceIndex]
+  const link = $('pointLink')
+  link.hidden = true
+  link.removeAttribute('href')
+  link.textContent = ''
+  if (source && /^https:\/\//.test(source.url)) {
+    link.href = source.url
+    link.textContent = '出典　' + source.title + ' ↗'
+    link.hidden = false
+  }
+  $('alternatives').hidden = !show || !training || !p.alternatives?.length
+  $('alternatives').textContent = $('alternatives').hidden ? '' : p.alternatives.join(' ／ ')
+}
+
 function updateTrack() {
-  prefs.id = current().id
-  save()
+  if (!activeDeck) { prefs.id = current().id; save() }
+  $('deckTotal').textContent = phrases.length
+  updatePoint()
   $('number').textContent = pad(index + 1)
   $('jp').textContent = current().japanese
   updateQueue()
   if (!training && 'mediaSession' in navigator && window.MediaMetadata) {
     try {
       navigator.mediaSession.metadata = new MediaMetadata({
-        title: current().japanese, artist: 'えいご漬け',
+        title: activeDeck?.source === 'minutes' ? '会議のフレーズ' : current().japanese, artist: 'えいご漬け',
         artwork: [{ src: 'icon.png', sizes: '1024x1024', type: 'image/png' }]
       })
     } catch { /* Some browsers limit system media controls. */ }
@@ -130,7 +157,7 @@ function updateProgress() {
   $('en').lang = show ? 'en' : 'ja'
 }
 
-// One continuous AAC stream keeps all ten phrases playing without a new
+// A continuous recording keeps the phrases playing without a new
 // permission-sensitive play() call at each boundary on iOS.
 function seek(time) {
   position = time
@@ -141,7 +168,7 @@ function seek(time) {
   finished = false
   updateProgress()
 }
-audio.onloadedmetadata = () => {
+function loaded() {
   if (pendingPosition != null) seek(pendingPosition)
   audio.playbackRate = prefs.rate
 }
@@ -189,10 +216,7 @@ function settle() {
   if (lastTick != null) { account(); lastTick = null; save() }
   playState()
 }
-audio.onplay = playState
-audio.onplaying = () => { if (!training) lastTick = performance.now(); playState() }
-audio.onwaiting = audio.onpause = settle
-audio.ontimeupdate = () => {
+function timeUpdate() {
   if (inMeeting) return
   if (training) { checkClip(); return }
   if (pendingPosition != null || audio.seeking || finished) return
@@ -206,17 +230,65 @@ audio.ontimeupdate = () => {
   if (i !== index && i >= 0) { index = i; updateTrack() }
   updateProgress()
 }
-audio.onended = () => {
+function ended() {
   settle()
   if (inMeeting) return
   if (training) { stopClip(); return }
   if (prefs.repeat) select(prefs.repeat === 2 ? index : 0, true)
   else {
     finished = true
-    prefs.id = phrases[0].id
+    if (!activeDeck) prefs.id = phrases[0].id
     save()
     toast('最後まで聞きました。おつかれさまでした！')
   }
+}
+
+function bindAudio(target) {
+  const events = {
+    onloadedmetadata: loaded, onplay: playState, ontimeupdate: timeUpdate, onended: ended,
+    onwaiting: settle, onpause: settle,
+    onplaying() { if (!training) lastTick = performance.now(); playState() }
+  }
+  for (const [name, handler] of Object.entries(events)) {
+    target[name] = () => { if (audio === target) handler() }
+  }
+}
+
+function pauseLesson() {
+  stopVoice()
+  stopClip()
+  settle()
+}
+
+function installDeck(deck) {
+  pauseLesson()
+  audio.destroy?.()
+  if (audioURL) URL.revokeObjectURL(audioURL)
+  audioURL = null
+  activeDeck = deck
+  phrases = deck?.phrases ?? basePhrases
+  filtering = false
+  $('deckName').textContent = deck?.title ?? '基本のフレーズ'
+  $('audioKind').hidden = !deck
+  $('audioKind').textContent = !deck ? '' : deck.audio ? 'AIが生成した音声です。'
+    : '端末の音声を使用中です。画面を離れると一時停止します。'
+  if (deck && !deck.audio) {
+    audio = devicePlayer(phrases, message => {
+      if (training) stopClip()
+      toast(message)
+    })
+    nativeAudio.removeAttribute('src')
+  } else {
+    audio = nativeAudio
+    if (deck) audioURL = URL.createObjectURL(deck.audio)
+    nativeAudio.src = audioURL ?? 'lesson.m4a'
+  }
+  nativeAudio.load()
+  bindAudio(audio)
+  audio.playbackRate = prefs.rate
+  buildRows()
+  select(deck ? 0 : Math.max(0, phrases.findIndex(p => p.id === prefs.id)))
+  playState()
 }
 
 $('toggle').onclick = () => audio.paused ? play() : audio.pause()
@@ -298,6 +370,7 @@ function resetPractice() {
   stopClip()
   stopVoice()
   $('feedback').hidden = true
+  $('phrasePoint').hidden = true
   $('practice').hidden = false
   $('answer').value = ''
   $('message').textContent = ''
@@ -321,7 +394,7 @@ function changeMode(mode) {
   activeMode = mode
   if (inMeeting) coach.stop()
   inMeeting = meeting
-  $('standardPlayer').hidden = $('standardQueue').hidden = meeting
+  $('deckTools').hidden = $('standardPlayer').hidden = $('standardQueue').hidden = meeting
   $('coach').hidden = $('scenePanel').hidden = !meeting
   press($('meeting'), mode === 'meeting')
   press($('liveSource'), live)
@@ -361,6 +434,7 @@ function review(text, latency) {
   }
   $('practice').hidden = true
   $('feedback').hidden = false
+  updatePoint()
   $('verdict').textContent = verdict
   $('response').textContent = text ? 'あなたの回答　' + text : ''
   $('en').lang = 'en'
@@ -420,6 +494,8 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
     .then(() => { $('offline').textContent = 'オフライン再生の準備ができています。' })
     .catch(() => { $('offline').textContent = 'オフライン再生を準備できませんでした。' })
 } else $('offline').textContent = 'この環境はオフライン保存に対応していません。'
+bindAudio(audio)
+buildRows()
 statistics()
 settings()
 updateTrack()
@@ -427,3 +503,18 @@ if (audio.readyState >= 1) seek(position)
 
 const initialMode = new URL(location.href).searchParams.get('mode')
 if (initialMode === 'meeting' || initialMode === 'live') changeMode(initialMode)
+
+initDecks({
+  basicCount: basePhrases.length,
+  onOpen: pauseLesson,
+  onSelect: installDeck,
+  onRemove(id) {
+    prefs.favorites = prefs.favorites.filter(key => !key.startsWith(id + '-'))
+    save()
+  },
+  onStart(mode) {
+    changeMode(mode)
+    window.scrollTo(0, 0)
+    if (mode === 'listen') play()
+  }
+})

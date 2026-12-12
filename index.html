@@ -2,7 +2,7 @@
 <html lang="ja">
 <head>
 <meta charset="utf-8">
-<meta name="app-version" content="1d0c8b5aff9763c8">
+<meta name="app-version" content="e45d5891fca00164">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>えいご漬け｜聞き流し・反射練習・定期出題・AI英会話</title>
 <meta name="description" content="日本語のあとに3秒考えて、お手本の英語を2回。通勤や散歩の途中でできる、仕事と日常の10フレーズ。">
@@ -14,10 +14,13 @@
 <link rel="stylesheet" href="style.css">
 <link rel="stylesheet" href="periodic.css">
 <link rel="stylesheet" href="live.css">
+<link rel="stylesheet" href="decks.css">
 <script type="module" src="player.js"></script>
 </head>
 <body>
 <svg xmlns="http://www.w3.org/2000/svg" class="symbols" aria-hidden="true">
+ <symbol id="books" viewBox="0 0 24 24"><rect x="3" y="4" width="4" height="16" rx="1"/><path d="M10 4v16m3-14 4-1 4 14-4 1zM3 8h4"/></symbol>
+ <symbol id="sparkles" viewBox="0 0 24 24"><path d="M10 3.5c-.7 6.8-2.2 8.1-8 9 5.8.9 7.3 2.2 8 9 .9-6.8 2.2-8.1 8-9-5.8-.9-7.1-2.2-8-9ZM19 2v6M16 5h6M19 17v4m-2-2h4"/></symbol>
  <symbol id="headset" viewBox="0 0 24 24"><path d="M3 16v-4a9 9 0 1 1 18 0v4"/><rect x="3" y="12" width="5" height="9" rx="2"/><rect x="16" y="12" width="5" height="9" rx="2"/></symbol>
  <symbol id="microphone" viewBox="0 0 24 24"><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 11v1a7 7 0 0 0 14 0v-1M12 19v3M9 22h6"/></symbol>
  <symbol id="clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.5"/><path d="M12 6v6l4 2"/></symbol>
@@ -49,10 +52,14 @@
  </div>
 </header>
 <main>
+ <div id="deckTools">
+  <button id="chooseDeck" aria-haspopup="dialog"><svg class="i" aria-hidden="true"><use href="#books"/></svg><span id="deckName">基本のフレーズ</span><svg class="i down" aria-hidden="true"><use href="#arrow"/></svg></button>
+  <button id="createDeck" aria-haspopup="dialog"><svg class="i" aria-hidden="true"><use href="#sparkles"/></svg>お題を作る</button>
+ </div>
  <article id="standardPlayer" class="player panel" aria-label="学習プレイヤー">
   <div class="cover">
    <img src="sea.svg" width="1000" height="436" alt="青い海の上を走るオレンジ色の電車">
-   <span class="counter"><b id="number">01</b> / 10</span>
+   <span class="counter"><b id="number">01</b> / <span id="deckTotal">10</span></span>
    <button class="icon" id="save" aria-label="お気に入りに追加" aria-pressed="false"><svg class="i"><use href="#heart"/></svg></button>
   </div>
   <div class="body">
@@ -95,6 +102,13 @@
      <div class="actions"><button id="retry">もう一度</button><button class="primary" id="advance">次の問題</button></div>
     </div>
    </section>
+   <aside id="phrasePoint" hidden>
+    <strong>学びのポイント</strong>
+    <p id="pointText"></p>
+    <p id="alternatives" lang="en" hidden></p>
+    <a id="pointLink" target="_blank" rel="noopener noreferrer" hidden></a>
+   </aside>
+   <p class="note" id="audioKind" hidden></p>
    <noscript>このアプリを使うにはJavaScriptを有効にしてください。</noscript>
   </div>
  </article>
@@ -321,6 +335,74 @@
 </aside>
 
 </main>
+<dialog id="deckDialog" class="materials" aria-labelledby="deckHeading">
+ <div class="dialog-head">
+  <h2 id="deckHeading"><svg class="i" aria-hidden="true"><use href="#sparkles"/></svg>お題を作る</h2>
+  <button id="deckClose" class="icon" aria-label="閉じる"><svg class="i"><use href="#cross"/></svg></button>
+ </div>
+ <form id="deckForm" autocomplete="off">
+  <p class="deck-intro">聞き流しと反射練習で同じ教材を使えます。</p>
+  <div class="deck-tabs" role="group" aria-label="お題の作り方">
+   <button type="button" id="deckTheme" data-source="topic" aria-pressed="true">テーマ</button>
+   <button type="button" id="deckWeb" data-source="web" aria-pressed="false">Web検索</button>
+   <button type="button" id="deckMinutes" data-source="minutes" aria-pressed="false">議事録</button>
+  </div>
+  <div id="deckPublic">
+   <label for="deckTopic" id="topicLabel">練習したいテーマ</label>
+   <input id="deckTopic" type="text" maxlength="120" placeholder="例　金利が上がるとどうなる？" enterkeyhint="done" aria-describedby="deckTopicHint">
+   <div id="deckExamples"><button type="button">金融</button><button type="button">SMBC</button><button type="button">海外出張</button><button type="button">日常会話</button></div>
+   <p id="deckTopicHint"></p>
+  </div>
+  <div id="deckPrivate" hidden>
+   <label for="deckNotes">会議メモ・議事録</label>
+   <textarea id="deckNotes" rows="5" maxlength="6000" placeholder="共有できる範囲で決定事項や課題を貼り付けてください。" spellcheck="false"></textarea>
+   <p>6,000文字まで。個人名や機密情報は除いてください。議事録はWeb検索に使いません。</p>
+  </div>
+  <div class="deck-pair">
+   <div><label for="deckLevel">難易度</label>
+    <select id="deckLevel"><option value="easy">初級</option><option value="standard" selected>標準</option><option value="advanced">上級</option></select></div>
+   <div><label for="deckCount">フレーズ数</label>
+    <select id="deckCount"><option value="3">3問</option><option value="5" selected>5問</option><option value="10">10問</option></select></div>
+  </div>
+  <label for="deckAudio">読み上げ音声</label>
+  <select id="deckAudio" aria-describedby="deckAudioHelp">
+   <option value="device">端末の音声</option>
+   <option value="ai">AI音声を事前生成</option>
+  </select>
+  <p id="deckAudioHelp"></p>
+  <label for="deckPass">練習用パスワード</label>
+  <input id="deckPass" type="password" placeholder="APIキーは入力しないでください" autocomplete="off">
+  <label class="deck-check"><input id="deckSave" type="checkbox"><span>作った教材をこの端末に保存する<small>元の議事録とパスワードは保存しません。</small></span></label>
+  <label class="deck-check"><input id="deckConsent" type="checkbox"><span id="deckTerms"></span></label>
+  <p id="deckError" role="alert"></p>
+  <button class="primary" id="deckGenerate" type="submit"><svg class="i" aria-hidden="true"><use href="#sparkles"/></svg><span>5問を作る</span></button>
+ </form>
+ <div id="deckProgress" hidden>
+  <div class="making-icon"><svg class="i" aria-hidden="true"><use href="#sparkles"/></svg></div>
+  <h3 role="status" id="deckStatus"></h3>
+  <progress id="deckMeter" aria-label="作成状況"></progress>
+  <p>この画面のままお待ちください。中止しても、送信済みの処理には料金がかかる場合があります。</p>
+  <button class="link" id="deckCancel">作成を中止</button>
+ </div>
+ <div id="deckReady" hidden>
+  <p id="deckResultCount"></p>
+  <h3 id="deckResultTitle"></h3>
+  <ol id="deckPreview"></ol>
+  <p id="deckResultNote" role="status"></p>
+  <button id="deckListen" class="primary"><svg class="i"><use href="#headset"/></svg>聞き流す</button>
+  <button id="deckPractice" class="secondary"><svg class="i"><use href="#microphone"/></svg>反射練習を始める</button>
+ </div>
+</dialog>
+<dialog id="deckLibrary" class="materials" aria-labelledby="libraryTitle">
+ <div class="dialog-head">
+  <h2 id="libraryTitle"><svg class="i" aria-hidden="true"><use href="#books"/></svg>お題を選ぶ</h2>
+  <button id="libraryClose" class="icon" aria-label="閉じる"><svg class="i"><use href="#cross"/></svg></button>
+ </div>
+ <div id="deckList"></div>
+ <p id="deckStorage" role="status"></p>
+ <button id="libraryCreate" class="secondary"><svg class="i"><use href="#sparkles"/></svg>新しいお題を作る</button>
+</dialog>
+
 <dialog id="dialog" aria-labelledby="heading">
  <div class="dialog-head"><h2 id="heading"></h2><button class="icon" id="close" aria-label="閉じる"><svg class="i"><use href="#cross"/></svg></button></div>
  <div id="preferences" hidden>

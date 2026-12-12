@@ -1,6 +1,6 @@
 // This entry is deliberately outside the offline cache. Earlier workers serve
 // the old app at / even with a fresh query string, until the next navigation.
-const destination = './?mode=live'
+const destination = location.pathname.endsWith('/phrases.html') ? './?make=1' : './?mode=live'
 const version = document.querySelector('meta[name="app-version"]').content
 const workers = navigator.serviceWorker
 let finished = false
@@ -23,7 +23,7 @@ async function checkVersion() {
   if (response.ok && (await response.text()).includes('name="app-version" content="' + version + '"')) enter()
 }
 
-async function openLive() {
+async function openLatest() {
   if (!workers?.controller) return enter()
   setTimeout(failed, 20000)
   workers.addEventListener('controllerchange', () => checkVersion().catch(failed))
@@ -35,4 +35,4 @@ async function openLive() {
   if (!finished) await checkVersion()
 }
 
-openLive().catch(failed)
+openLatest().catch(failed)
