@@ -26,10 +26,10 @@ const statusCodes = { 400: 'REQUEST', 401: 'PASSWORD', 402: 'BILLING', 403: 'MOD
   429: 'LIMIT', 502: 'PROVIDER', 503: 'CONFIG', 504: 'TIMEOUT' }
 
 // One instance owns one call. Neither the password nor the SDP is persisted.
-export function createLivePeer({ audio, onEvent, onOpen, onError, onBlocked, onMicInterrupted }) {
+export function createLivePeer({ audio, background = false, onEvent, onOpen, onError, onBlocked, onMicInterrupted }) {
   const abort = new AbortController()
-  let peer, channel, mic, remote, timer, disconnectTimer
-  let sender, pendingMic, refreshing = false, interrupted = false
+  let peer, channel, mic, remote, timer, disconnectTimer, backgroundDeadline
+  let sender, pendingMic, refreshing = false, interrupted = false, inputEnded = false
   let started = false, opened = false, closed = false, muted = false
   let playbackAttempt = 0
   let resolveClose
@@ -46,7 +46,7 @@ export function createLivePeer({ audio, onEvent, onOpen, onError, onBlocked, onM
     if (closed) return
     closed = true
     clearTimeout(timer)
-    clearTimeout(disconnectTimer)
+    clearDisconnect()
     resolveClose(false)
     abort.abort()
     if (channel) {
@@ -80,7 +80,7 @@ export function createLivePeer({ audio, onEvent, onOpen, onError, onBlocked, onM
     muted = Boolean(value)
     const enabled = !muted
     for (const track of mic?.getAudioTracks() ?? []) {
-      if (track.enabled !== enabled) track.enabled = enabled
+      if (!inputEnded && track.enabled !== enabled) track.enabled = enabled
     }
     checkMic()
   }
@@ -88,17 +88,27 @@ export function createLivePeer({ audio, onEvent, onOpen, onError, onBlocked, onM
   function checkMic() {
     if (closed || !mic) return
     const track = mic.getAudioTracks()[0]
-    if (!track || track.readyState === 'ended') return fail(micEnded, 'MIC')
-    const lost = Boolean(track.muted && track.enabled)
+    if (!track || track.readyState === 'ended') inputEnded = true
+    // Safari may deliver the ended event only after returning to the foreground.
+    // Keep the remote side alive only if a manual replacement is possible.
+    if (inputEnded && !(background && opened && channel?.readyState === 'open' && sender?.replaceTrack)) {
+      return fail(micEnded, 'MIC')
+    }
+    const lost = !muted && (inputEnded || Boolean(track.muted && track.enabled))
     if (lost === interrupted) return
     interrupted = lost
     onMicInterrupted?.(lost)
   }
 
   function watchMic(stream) {
+    inputEnded = false
     const track = stream.getAudioTracks()[0]
     track.onmute = track.onunmute = () => { if (stream === mic) checkMic() }
-    track.onended = () => { if (stream === mic) fail(micEnded, 'MIC') }
+    track.onended = () => {
+      if (closed || stream !== mic) return
+      inputEnded = true
+      checkMic()
+    }
     mute(muted)
   }
 
@@ -142,8 +152,8 @@ export function createLivePeer({ audio, onEvent, onOpen, onError, onBlocked, onM
       track.enabled = false
       await sender.replaceTrack(track)
       if (closed) return false
-      if (globalThis.document?.hidden) {
-        try { await sender.replaceTrack(oldTrack) }
+      if (globalThis.document?.hidden || track.readyState === 'ended') {
+        try { await sender.replaceTrack(inputEnded ? null : oldTrack) }
         catch { return fail(micEnded, 'MIC') }
         return false
       }
@@ -187,20 +197,37 @@ export function createLivePeer({ audio, onEvent, onOpen, onError, onBlocked, onM
     }
   }
 
+  function clearDisconnect() {
+    clearTimeout(disconnectTimer)
+    clearTimeout(backgroundDeadline)
+    disconnectTimer = backgroundDeadline = undefined
+  }
+
+  function disconnectExpired() {
+    clearDisconnect()
+    const states = [peer.connectionState, peer.iceConnectionState]
+    if (states.some(state => ['disconnected', 'failed', 'closed'].includes(state))) fail(disconnected)
+  }
+
   function checkConnection() {
     if (closed) return
     const states = [peer.connectionState, peer.iceConnectionState]
     if (states.includes('failed') || states.includes('closed')) return fail(disconnected)
-    if (!states.includes('disconnected')) {
-      clearTimeout(disconnectTimer)
-      disconnectTimer = undefined
-      return
+    if (!states.includes('disconnected')) return clearDisconnect()
+    // Share a hard limit across ICE/peer callbacks and repeated visibility
+    // changes. Returning to the foreground also starts the normal short grace.
+    if (background && opened) {
+      backgroundDeadline ??= setTimeout(disconnectExpired, 30000)
+      if (globalThis.document?.hidden) {
+        clearTimeout(disconnectTimer)
+        disconnectTimer = undefined
+        return
+      }
     }
-    // A Wi-Fi/cellular handoff may briefly affect both states. Share one deadline.
     disconnectTimer ??= setTimeout(() => {
-      const current = [peer.connectionState, peer.iceConnectionState]
       disconnectTimer = undefined
-      if (current.some(state => ['disconnected', 'failed', 'closed'].includes(state))) fail(disconnected)
+      if (backgroundDeadline !== undefined && globalThis.document?.hidden) return
+      disconnectExpired()
     }, 5000)
   }
 

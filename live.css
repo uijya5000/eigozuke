@@ -84,5 +84,7 @@ nav button{padding-inline:16px}
 #liveBackgroundOption{background:#f4f4fd;border-radius:13px;margin:14px 0 12px;padding:12px}
 #liveBackgroundOption .check{margin:0;align-items:flex-start;color:#34327b}
 #backgroundHelp{margin:6px 0 0 31px}
-#liveBackgroundState{font-weight:600;text-align:center;color:var(--brand);margin-bottom:5px}
+#liveBackgroundState{font-weight:600;text-align:center;color:var(--brand);margin:10px 0 0}
 #liveRestoreMic{margin-top:0}
+#liveNotice{border-radius:12px;background:#f2f2fe;color:#34327b;margin:12px 0;padding:12px 14px;font-size:14px;line-height:1.65}
+#liveDiscard{min-height:44px;color:var(--brand);text-decoration:underline}

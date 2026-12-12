@@ -21,13 +21,15 @@ export function openLiveRoom({ goal, delay, password, notes, background, progres
   let elapsed = progress?.elapsed ?? 0, count = progress?.count ?? 0, muted = progress?.muted ?? false
   let prompt = progress?.prompt ?? ''
   const media = beginLiveMedia({
-    hangup: () => end('stopped'),
+    hangup: action => end('stopped', action === 'hangup' ?
+      '端末から通話終了の指示が届きました。' : '端末から再生停止の指示が届いたため、通話を終了しました。'),
     toggleMute: () => $('liveMute').click()
   })
   const peer = createLivePeer({
-    audio: $('liveAudio'),
+    background, audio: $('liveAudio'),
     onOpen() {
       connected = true
+      say('liveBackgroundState', background ? 'バックグラウンド通話を許可中' : '画面を離れると終了します')
       lastTick = Date.now()
       dialogue.start()
     },
@@ -53,7 +55,6 @@ export function openLiveRoom({ goal, delay, password, notes, background, progres
     const silent = muted || blocked || until !== 0
     peer.mute(silent)
     if (closed) return
-    media.setMic(connected && !silent && !interrupted)
     $('liveRoom').dataset.state = silent || interrupted ? 'muted' : state
     $('liveMute').setAttribute('aria-pressed', muted)
     $('liveMute').disabled = blocked || !connected || until !== 0
@@ -121,7 +122,9 @@ export function openLiveRoom({ goal, delay, password, notes, background, progres
       until = timestamp
       display()
     },
-    onFinish: end
+    onFinish(reason, text, code) {
+      end(reason, reason === 'stopped' ? '音声から終了の合図を認識し、通話を終了しました。' : text, code)
+    }
   })
 
   function close() {
@@ -201,11 +204,25 @@ export function openLiveRoom({ goal, delay, password, notes, background, progres
   }
   $('liveRestoreMic').disabled = false
   $('livePlay').hidden = $('liveTip').hidden = $('userCaption').hidden = true
-  say('liveBackgroundState', background ? 'ホーム画面・ロック中の通話がオンです' : '画面を離れると終了します')
+  say('liveBackgroundState', '接続が完了するまでこの画面でお待ちください')
   say('liveTime', time(Math.floor(elapsed / 1000)))
   say('aiLine', prompt || '接続するとAIから質問します。イヤホンの音量をご確認ください。')
   updateCount(count)
   display()
   void peer.connect({ password, notes })
-  return { close, recover }
+  return {
+    close, recover,
+    // A browser history snapshot cannot keep WebRTC running. Close the media
+    // immediately and offer a new call only when the learner explicitly asks.
+    suspend() {
+      if (!accountTime()) return
+      end('error', 'ブラウザがページを一時退避したため、通話とマイクを停止しました。', 'PAGEHIDE')
+    },
+    // Never include the question, audio, meeting notes or credentials here.
+    snapshot() {
+      const total = elapsed + Math.max(0, Date.now() - Math.max(lastTick, until))
+      if (!connected || count >= goal || total >= activeLimit) return
+      return { count, goal, muted, elapsed: total, delay }
+    }
+  }
 }

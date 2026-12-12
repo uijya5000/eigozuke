@@ -1,4 +1,5 @@
 import { openLiveRoom } from './live-room.js'
+import { saveCheckpoint, takeCheckpoint } from './live-checkpoint.js'
 import meetings from './meetings.js'
 import { meetingMatches } from './meeting-match.js'
 import { listen, stopRequested } from './meeting-voice.js'
@@ -29,7 +30,31 @@ export function initCoach({ toast, onCorrect }) {
   const playback = createPlayback($('questionAudio'), $('audioStatus'))
   const setup = createSetup(ai => scenes(ai ? [] : localList()))
   let session, timer, cancelMic, request, wakeLock, liveRoom
-  let retry, retryTimer
+  let retry, retryTimer, restored
+
+  function notice(text = '') {
+    say('liveNoticeText', text)
+    $('liveNotice').hidden = !text
+    $('liveDiscard').hidden = !restored
+  }
+
+  function discard() {
+    restored = null
+    notice()
+  }
+  $('liveDiscard').onclick = discard
+  $('goal').addEventListener('change', discard)
+  // Only on a new document. The original page can instead keep its WebRTC
+  // session or offer the normal in-memory retry with the last question.
+  const saved = takeCheckpoint()
+  if (saved && new URL(location.href).searchParams.get('mode') === 'live') {
+    restored = saved
+    $('goal').value = saved.goal
+    $('liveInterval').value = saved.delay / 1000
+    notice('通話中にページが再読み込みされました（RELOAD）。正解 ' + saved.count + ' / ' + saved.goal +
+      ' 問から再開できます。パスワードを入力し、もう一度音声の送信に同意してください。会話内容は保存していません。')
+  }
+
   let next = 0
   try { next = meetings.findIndex(m => m.id === localStorage.getItem('eigo.nextScene')) } catch {}
   if (next < 0) next = 0
@@ -89,6 +114,8 @@ export function initCoach({ toast, onCorrect }) {
   }
 
   function stop() {
+    discard()
+    saveCheckpoint()
     clearRetry()
     release()
     session = null
@@ -105,13 +132,14 @@ export function initCoach({ toast, onCorrect }) {
     view('sessionSetup')
   }
 
-  function pause() {
+  function pause(hidden = false) {
     setup.stopMemo()
-    if (retry && !retry.billing) expireRetry()
+    if (retry && !retry.billing && !retry.settings.progress) expireRetry()
     if (!session || session.done) return playback.cancel()
     if (liveRoom) {
       stop()
-      say('setupError', '画面を離れたため、通話を終了しました。')
+      notice(hidden ? 'バックグラウンド通話がオフのため、画面を離れたときに終了しました。' :
+        '設定や学習記録を開いたため、通話を終了しました。')
       return
     }
     if (session.paused) return
@@ -328,6 +356,8 @@ export function initCoach({ toast, onCorrect }) {
   }
 
   function startLive(settings) {
+    discard()
+    saveCheckpoint()
     const active = session = { live: true, background: settings.background }
     if (!active.background) keepAwake(active)
     view('liveRoom')
@@ -335,6 +365,7 @@ export function initCoach({ toast, onCorrect }) {
     setup.resetAccess()
     const room = openLiveRoom(settings, onCorrect, (reason, text, code, progress) => {
       if (active !== session) return
+      saveCheckpoint()
       if (reason === 'done') {
         session.done = true
         release()
@@ -350,7 +381,8 @@ export function initCoach({ toast, onCorrect }) {
         showFailure({ ...settings, progress }, text, code)
       } else {
         stop()
-        toast(text || '通話を終了しました')
+        if (text) notice(text)
+        else toast('通話を終了しました')
       }
     })
     // Permission and capability errors may have ended the attempt synchronously.
@@ -374,7 +406,10 @@ export function initCoach({ toast, onCorrect }) {
   async function start() {
     const settings = setup.read()
     if (!settings || session) return
-    if (settings.live) return startLive(settings)
+    if (settings.live) {
+      if (restored?.goal === settings.goal) settings.progress = restored
+      return startLive(settings)
+    }
     session = { ...settings, count: 0, list: [] }
     keepAwake(session)
     $('paused').hidden = $('question').hidden = true
@@ -419,17 +454,41 @@ export function initCoach({ toast, onCorrect }) {
     clearActivity()
     schedule()
   }
-  document.addEventListener('visibilitychange', () => {
-    if (document.hidden) {
-      // An active, consented call can keep its current mic and WebRTC connection.
-      // Navigating away, unlike hiding Safari, always tears the call down.
-      if (liveRoom && session?.background) return
-      pause()
-    } else {
-      if (retry && Date.now() >= retry.expires) expireRetry()
-      liveRoom?.recover()
+  function foreground() {
+    if (document.hidden) return
+    if (retry && Date.now() >= retry.expires) expireRetry()
+    if (liveRoom) {
+      saveCheckpoint()
+      liveRoom.recover()
     }
+  }
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) return foreground()
+    if (liveRoom && session?.background) {
+      // Home / screen lock is not a hang-up. Safari can discard a hidden
+      // tab without pagehide, so keep a non-sensitive progress marker.
+      saveCheckpoint(liveRoom.snapshot())
+      return
+    }
+    pause(true)
   })
-  window.addEventListener('pagehide', () => { expireRetry(); pause() })
+  window.addEventListener('pagehide', event => {
+    // Actual navigation must always release the mic. A page cached in browser
+    // history may later be restored without running the startup code again.
+    if (liveRoom && session?.background) {
+      const saved = liveRoom.snapshot()
+      liveRoom.suspend()
+      if (!event.persisted) expireRetry()
+      saveCheckpoint(saved)
+      return
+    }
+    expireRetry()
+    pause(true)
+  })
+  window.addEventListener('pageshow', event => {
+    if (!event.persisted) return
+    saveCheckpoint()
+    foreground()
+  })
   return { stop, pause, selectLive: setup.selectLive }
 }

@@ -11,7 +11,7 @@ export function beginLiveMedia({ hangup, toggleMute }) {
   const audio = optional(() => globalThis.navigator?.audioSession)
   const media = optional(() => globalThis.navigator?.mediaSession)
   const controls = []
-  let closed = false, micActive, previousType, previousMetadata, metadata
+  let closed = false, previousType, previousMetadata, metadata
 
   optional(() => {
     const type = audio?.type
@@ -27,24 +27,22 @@ export function beginLiveMedia({ hangup, toggleMute }) {
       media.metadata = metadata
     })
 
-    for (const [name, callback] of [['hangup', hangup], ['togglemicrophone', toggleMute], ['stop', hangup]]) {
+    // Safari's setMicrophoneActive changes capture for the page. Re-enabling
+    // it requires a visible document and a user gesture. Leave capture to WebRTC.
+    for (const name of ['hangup', 'togglemicrophone', 'stop']) {
       optional(() => {
-        media.setActionHandler(name, () => { if (!closed) callback?.() })
+        media.setActionHandler(name, () => {
+          if (closed) return
+          if (name === 'togglemicrophone') toggleMute?.()
+          else hangup?.(name)
+        })
         controls.push(name)
       })
     }
   }
 
-  // Reflect the WebRTC track state. Only the room can change the microphone.
-  function setMic(active) {
-    if (closed || active === micActive) return
-    micActive = active
-    optional(() => media?.setMicrophoneActive?.(active)?.catch(() => {}))
-  }
-
   function close() {
     if (closed) return
-    if (micActive) setMic(false)
     closed = true
     releaseCurrent = undefined
     for (const name of controls) optional(() => media.setActionHandler(name, null))
@@ -57,5 +55,5 @@ export function beginLiveMedia({ hangup, toggleMute }) {
   }
 
   releaseCurrent = close
-  return { setMic, close }
+  return { close }
 }

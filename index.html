@@ -2,6 +2,7 @@
 <html lang="ja">
 <head>
 <meta charset="utf-8">
+<meta name="app-version" content="400ef3324903c8e6">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>えいご漬け｜聞き流し・反射練習・定期出題・AI英会話</title>
 <meta name="description" content="日本語のあとに3秒考えて、お手本の英語を2回。通勤や散歩の途中でできる、仕事と日常の10フレーズ。">
@@ -112,6 +113,10 @@
   <div id="sessionSetup">
    <div id="liveIntro" hidden>
     <h2>AIと英語でミーティング</h2>
+    <div id="liveNotice" role="status" hidden>
+     <p id="liveNoticeText"></p>
+     <button id="liveDiscard" hidden>最初からやり直す</button>
+    </div>
     <p class="note">最初にAIが話しかけます。会話の途中でも「もう少しゆっくり」と日本語で頼めます。</p>
    </div>
    <div id="regularIntro">
@@ -184,6 +189,7 @@
   </section>
   <section id="liveRoom" hidden aria-label="音声通話">
    <div class="session-bar"><b>正解 <span id="liveCount"></span></b><span id="liveTime">0:00</span><button id="liveStop"><span></span>終了</button></div>
+   <p class="note" id="liveBackgroundState"></p>
    <progress id="liveProgress" value="0" max="3" aria-label="会話の正解数"></progress>
    <div class="live-indicator" role="status">
     <div class="live-wave" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
@@ -198,7 +204,6 @@
    <div id="liveTip" role="status" hidden><b id="liveVerdict"></b> <span id="liveFeedback"></span><p id="liveExample" lang="en"></p></div>
    <button id="liveMute" aria-pressed="false"><svg class="i"><use href="#microphone"/></svg><span>マイクをミュート</span></button>
    <button class="primary" id="liveNext" hidden>すぐに次の質問へ</button>
-   <p class="note" id="liveBackgroundState"></p>
    <p class="note" id="liveHelp">「止めて」または「Stop」で終了できます。音声が届かないときは「終了」を押してください。</p>
   </section>
   <div id="sessionLive" hidden>
