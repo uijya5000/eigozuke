@@ -80,3 +80,9 @@ nav button{padding-inline:16px}
 #liveFailure .link{display:flex;width:100%;margin:2px 0}
 #liveFailureCode{font:12px/1.4 ui-monospace,monospace;text-align:center;border-top:1px solid var(--line);margin-top:10px;padding-top:14px}
 #liveRetryNote{margin-bottom:8px}
+
+#liveBackgroundOption{background:#f4f4fd;border-radius:13px;margin:14px 0 12px;padding:12px}
+#liveBackgroundOption .check{margin:0;align-items:flex-start;color:#34327b}
+#backgroundHelp{margin:6px 0 0 31px}
+#liveBackgroundState{font-weight:600;text-align:center;color:var(--brand);margin-bottom:5px}
+#liveRestoreMic{margin-top:0}

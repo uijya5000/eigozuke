@@ -1,5 +1,6 @@
 import { createLivePeer } from './live-peer.js'
 import { createDialogue } from './live-dialogue.js'
+import { beginLiveMedia } from './live-media.js'
 
 const $ = id => document.getElementById(id)
 const say = (id, value) => { $(id).textContent = value }
@@ -12,10 +13,17 @@ const states = {
   speaking: 'AIが話しています',
   waiting: '次の質問までミュート中'
 }
+const activeLimit = 600000
 
-export function openLiveRoom({ goal, delay, password, notes }, onCorrect, onFinish) {
-  let state = 'connecting', closed = false, muted = false, blocked = false, until = 0
-  let stateSince = Date.now(), lastTick = stateSince, elapsed = 0, connected = false, summary = '', idleSince, reminders = 0
+export function openLiveRoom({ goal, delay, password, notes, background, progress }, onCorrect, onFinish) {
+  let state = 'connecting', closed = false, blocked = false, interrupted = false, until = 0
+  let stateSince = Date.now(), lastTick = stateSince, connected = false, summary = '', idleSince, reminders = 0
+  let elapsed = progress?.elapsed ?? 0, count = progress?.count ?? 0, muted = progress?.muted ?? false
+  let prompt = progress?.prompt ?? ''
+  const media = beginLiveMedia({
+    hangup: () => end('stopped'),
+    toggleMute: () => $('liveMute').click()
+  })
   const peer = createLivePeer({
     audio: $('liveAudio'),
     onOpen() {
@@ -23,46 +31,77 @@ export function openLiveRoom({ goal, delay, password, notes }, onCorrect, onFini
       lastTick = Date.now()
       dialogue.start()
     },
-    onEvent: event => dialogue.handle(event),
+    onEvent(event) {
+      if (accountTime()) dialogue.handle(event)
+    },
     onError: (message, code) => end('error', message, code),
     onBlocked() {
       blocked = true
       $('livePlay').hidden = false
       display()
+    },
+    onMicInterrupted(value) {
+      interrupted = value
+      if (state === 'listening') idleSince = value ? null : Date.now()
+      display()
     }
   })
 
   function display() {
+    if (closed) return
+    // An OS interruption does not change the learner's mute preference.
     const silent = muted || blocked || until !== 0
     peer.mute(silent)
-    $('liveRoom').dataset.state = silent ? 'muted' : state
+    if (closed) return
+    media.setMic(connected && !silent && !interrupted)
+    $('liveRoom').dataset.state = silent || interrupted ? 'muted' : state
     $('liveMute').setAttribute('aria-pressed', muted)
     $('liveMute').disabled = blocked || !connected || until !== 0
     $('liveMute').hidden = until > 0
     $('liveMute').querySelector('span').textContent = muted ? 'ミュートを解除' : 'マイクをミュート'
     $('liveNext').hidden = until <= 0
-    $('liveHelp').hidden = silent
+    $('liveRestoreMic').hidden = !connected || !interrupted || silent
+    $('liveHelp').hidden = silent || interrupted
     const remaining = Math.max(0, Math.ceil((until - Date.now()) / 1000))
     say('liveStatus', blocked ? '音声の再生を許可してください' :
       until > 0 ? 'ミュート中 · 次の質問まで ' + time(remaining) :
-      muted ? 'マイクはミュート中です' : states[state])
+      muted ? 'マイクはミュート中です' :
+      interrupted ? '端末がマイクを一時停止しました' : states[state])
   }
 
-  function updateCount(count) {
+  function updateCount(value) {
+    count = value
     say('liveCount', count + ' / ' + goal)
     $('liveProgress').max = goal
     $('liveProgress').value = count
   }
 
+  // iOS can suspend timers. Charge elapsed time once, excluding scheduled
+  // breaks, before accepting queued work from a returning or hidden tab.
+  function accountTime(now = Date.now()) {
+    if (closed) return false
+    if (!connected) return true
+    elapsed += Math.max(0, now - Math.max(lastTick, until))
+    lastTick = now
+    if (elapsed < activeLimit) return true
+    end('ended', '会話が10分に達したため終了しました。続ける場合はもう一度開始してください。')
+    return false
+  }
+
   const dialogue = createDialogue({
-    goal, delay, send: peer.send,
+    goal, delay, progress,
+    send: event => accountTime() && peer.send(event),
     onLine(who, line) {
       if (who === 'user') $('userCaption').hidden = false
+      else if (!until) prompt = line.slice(0, 600)
       say(who === 'user' ? 'userLine' : 'aiLine', line)
     },
     onGrade({ count, correct, feedback, example }) {
       updateCount(count)
-      if (correct) onCorrect()
+      if (correct) {
+        prompt = ''
+        onCorrect()
+      }
       $('liveTip').hidden = false
       $('liveTip').classList.toggle('correct', correct)
       say('liveVerdict', correct ? '正解！' : 'もう一度')
@@ -78,6 +117,7 @@ export function openLiveRoom({ goal, delay, password, notes }, onCorrect, onFini
       display()
     },
     onBreak(timestamp) {
+      if (!accountTime()) return
       until = timestamp
       display()
     },
@@ -90,34 +130,50 @@ export function openLiveRoom({ goal, delay, password, notes }, onCorrect, onFini
     clearInterval(timer)
     dialogue.close()
     peer.close()
-    $('liveMute').onclick = $('liveStop').onclick = $('liveNext').onclick = $('livePlay').onclick = null
+    media.close()
+    $('liveMute').onclick = $('liveStop').onclick = $('liveNext').onclick = $('livePlay').onclick = $('liveRestoreMic').onclick = null
     for (const id of ['userLine','aiLine','liveFeedback','liveExample']) say(id, '')
   }
 
   function end(reason, error, code) {
     if (closed) return
     close()
-    onFinish(reason, reason === 'done' ? summary : error, code)
+    // A transport loss during the final goodbye must not charge for another lesson.
+    if (reason === 'error' && count >= goal) reason = 'done'
+    const checkpoint = reason === 'error' && background && (connected || progress)
+      ? { count, muted, elapsed, prompt } : undefined
+    onFinish(reason, reason === 'done' ? summary : error, code, checkpoint)
   }
 
-  const timer = setInterval(() => {
+  function tick() {
     if (!connected) return
     const now = Date.now()
-    if (until <= 0) elapsed += now - lastTick
-    lastTick = now
+    const suspended = now - lastTick > 5000
+    if (!accountTime(now)) return
     say('liveTime', time(Math.floor(elapsed / 1000)))
-    if (elapsed >= 600000) return end('ended', '会話が10分に達したため終了しました。続ける場合はもう一度開始してください。')
+    // Give queued speech events a chance to arrive after timer suspension.
+    if (suspended && !document.hidden) {
+      stateSince = now
+      if (idleSince) idleSince = now
+    }
     if (state === 'thinking' && now - stateSince >= 35000) {
       return end('error', '応答がなかったため通話を終了しました。通信状況を確認してください。')
     }
     if (until > 0) display()
-    if (muted || blocked) idleSince = null
+    if (muted || blocked || interrupted) idleSince = null
     if (idleSince && now - idleSince >= 30000) {
       if (reminders >= 2) return end('ended', 'しばらく回答がなかったため通話を終了しました。')
       reminders++
       dialogue.repeat()
     }
-  }, 500)
+  }
+  const timer = setInterval(tick, 500)
+
+  function recover() {
+    if (closed || document.hidden) return
+    tick()
+    if (!closed && !blocked) peer.recover()
+  }
 
   $('liveMute').onclick = () => {
     muted = !muted
@@ -134,11 +190,22 @@ export function openLiveRoom({ goal, delay, password, notes }, onCorrect, onFini
       if (state === 'listening') dialogue.repeat()
     }
   }
+  $('liveRestoreMic').onclick = async () => {
+    $('liveRestoreMic').disabled = true
+    const restored = await peer.refreshMic()
+    if (closed) return
+    $('liveRestoreMic').disabled = false
+    if (!restored && interrupted) {
+      say('liveStatus', 'マイクを再開できません。他の通話やSafariの許可を確認してください。')
+    }
+  }
+  $('liveRestoreMic').disabled = false
   $('livePlay').hidden = $('liveTip').hidden = $('userCaption').hidden = true
-  say('liveTime', '0:00')
-  say('aiLine', '接続するとAIから質問します。イヤホンの音量をご確認ください。')
-  updateCount(0)
+  say('liveBackgroundState', background ? 'ホーム画面・ロック中の通話がオンです' : '画面を離れると終了します')
+  say('liveTime', time(Math.floor(elapsed / 1000)))
+  say('aiLine', prompt || '接続するとAIから質問します。イヤホンの音量をご確認ください。')
+  updateCount(count)
   display()
   void peer.connect({ password, notes })
-  return { close }
+  return { close, recover }
 }

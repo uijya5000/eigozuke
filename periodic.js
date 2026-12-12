@@ -296,6 +296,7 @@ export function initCoach({ toast, onCorrect }) {
   }
 
   function showFailure(settings, message, code = 'CONNECTION') {
+    const interrupted = Boolean(settings.progress && settings.background)
     const billing = code === 'BILLING'
     const wrongPassword = code === 'PASSWORD'
     const titles = {
@@ -306,7 +307,8 @@ export function initCoach({ toast, onCorrect }) {
       LIMIT: '現在、接続が混み合っています',
       TIMEOUT: '接続がタイムアウトしました'
     }
-    say('liveFailureTitle', titles[code] || '通話を接続できませんでした')
+    say('liveFailureTitle', titles[code] || (interrupted ? '通話が中断されました' : '通話を接続できませんでした'))
+    say('liveRetry', interrupted ? '続きから再接続する' : '同じ設定でもう一度接続')
     say('liveFailureMessage', billing ? '練習用パスワードは確認できました。マイクは停止しています。' : message)
     say('liveFailureCode', '確認コード　' + code)
     say('liveBack', wrongPassword ? '練習用パスワードを再入力' : '設定に戻る')
@@ -314,23 +316,24 @@ export function initCoach({ toast, onCorrect }) {
     $('liveBack').className = wrongPassword ? 'primary' : 'link'
 
     // Retain the attempt in this tab only. No browser storage or automatic retries.
-    if (!wrongPassword && !document.hidden) {
+    if (!wrongPassword && (!document.hidden || interrupted)) {
       retry = { settings, billing, expires: Date.now() + 300000 }
       retryTimer = setTimeout(expireRetry, 300000)
       $('liveRetry').hidden = false
-      say('liveRetryNote', '再接続のため、このタブで入力情報を最大5分間保持します。「設定に戻る」で消去できます。')
+      const retained = interrupted ? '正解 ' + settings.progress.count + ' / ' + settings.goal + ' 問。進み具合と入力情報' : '再接続用の入力情報'
+      say('liveRetryNote', retained + 'をこのタブで最大5分間保持します。「設定に戻る」で消去できます。')
     }
     view('liveFailure')
     $('liveFailureTitle').focus({ preventScroll: true })
   }
 
   function startLive(settings) {
-    const active = session = { live: true }
-    keepAwake(active)
+    const active = session = { live: true, background: settings.background }
+    if (!active.background) keepAwake(active)
     view('liveRoom')
     $('coach').classList.add('on-call')
     setup.resetAccess()
-    const room = openLiveRoom(settings, onCorrect, (reason, text, code) => {
+    const room = openLiveRoom(settings, onCorrect, (reason, text, code, progress) => {
       if (active !== session) return
       if (reason === 'done') {
         session.done = true
@@ -344,7 +347,7 @@ export function initCoach({ toast, onCorrect }) {
         release()
         session = null
         $('coach').classList.remove('on-call')
-        showFailure(settings, text, code)
+        showFailure({ ...settings, progress }, text, code)
       } else {
         stop()
         toast(text || '通話を終了しました')
@@ -417,8 +420,15 @@ export function initCoach({ toast, onCorrect }) {
     schedule()
   }
   document.addEventListener('visibilitychange', () => {
-    if (document.hidden) pause()
-    else if (retry && Date.now() >= retry.expires) expireRetry()
+    if (document.hidden) {
+      // An active, consented call can keep its current mic and WebRTC connection.
+      // Navigating away, unlike hiding Safari, always tears the call down.
+      if (liveRoom && session?.background) return
+      pause()
+    } else {
+      if (retry && Date.now() >= retry.expires) expireRetry()
+      liveRoom?.recover()
+    }
   })
   window.addEventListener('pagehide', () => { expireRetry(); pause() })
   return { stop, pause, selectLive: setup.selectLive }

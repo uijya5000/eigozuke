@@ -145,6 +145,10 @@
      <label for="pass">練習用パスワード</label>
      <input type="password" id="pass" autocomplete="off" placeholder="APIキーは入力しないでください">
      <label id="useNotesOption" class="check" hidden><input type="checkbox" id="useLiveNotes"><span>表示した会議メモをこの会話に使う</span></label>
+     <div id="liveBackgroundOption" hidden>
+      <label class="check"><input type="checkbox" id="liveBackground" checked aria-describedby="backgroundHelp"><span>ホーム画面やロック中も会話を続ける</span></label>
+      <p id="backgroundHelp" class="note"></p>
+     </div>
      <label class="check"><input type="checkbox" id="allowAI"><span id="aiConsentText">メモと回答文を作問・採点のためにOpenAIへ送ることに同意します。</span></label>
     </div>
     <p class="note">共有の許可がある内容だけを使い、氏名や機密情報は除いてください。AIの利用にはAPI料金がかかります。</p>
@@ -157,7 +161,7 @@
    </div>
    <label class="check" id="autoOption"><input type="checkbox" id="autoMic"><span>問題のあとに自動でマイクをオン</span></label>
    <p class="note" id="voiceNote">回答ごとに最長9秒間、音声を認識します。音声がブラウザの提供元へ送信される場合があります。</p>
-   <p class="note" id="liveLimit" hidden>会話は最長10分。待ち時間は自動でミュートし、時間に含めません。画面を離れると終了します。</p>
+   <p class="note" id="liveLimit" hidden>会話は最長10分。待ち時間は自動でミュートし、時間に含めません。</p>
    <p id="setupError" role="alert"></p>
    <button class="primary" id="startSession"><svg class="i"><use href="#play"/></svg><span>定期出題を始める</span></button>
    <p id="firstNote" class="note">1問目はすぐに流れます。先に音楽を止めてください。</p>
@@ -186,6 +190,7 @@
     <strong id="liveStatus"></strong>
    </div>
    <button class="primary" id="livePlay" hidden>タップして音声を再生</button>
+   <button class="primary" id="liveRestoreMic" hidden>マイクを再開する</button>
    <div class="live-lines">
     <div><b>AI</b><p id="aiLine" dir="auto"></p></div>
     <div id="userCaption" hidden><b>あなた</b><p id="userLine" dir="auto"></p></div>
@@ -193,6 +198,7 @@
    <div id="liveTip" role="status" hidden><b id="liveVerdict"></b> <span id="liveFeedback"></span><p id="liveExample" lang="en"></p></div>
    <button id="liveMute" aria-pressed="false"><svg class="i"><use href="#microphone"/></svg><span>マイクをミュート</span></button>
    <button class="primary" id="liveNext" hidden>すぐに次の質問へ</button>
+   <p class="note" id="liveBackgroundState"></p>
    <p class="note" id="liveHelp">「止めて」または「Stop」で終了できます。音声が届かないときは「終了」を押してください。</p>
   </section>
   <div id="sessionLive" hidden>

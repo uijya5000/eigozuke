@@ -4,6 +4,7 @@ import { canListen } from './meeting-voice.js'
 const $ = id => document.getElementById(id)
 const memoKey = 'eigo.memo.v1'
 const preferenceKey = 'eigo.periodic.v1'
+const backgroundKey = 'eigo.live.background'
 const endpoint = new URL('./api/coach', import.meta.url)
 const message = (id, text) => { $(id).textContent = text }
 
@@ -20,6 +21,7 @@ export function createSetup(onChange) {
     message('voiceNote', 'この環境では文字入力で回答できます。')
   }
   try {
+    $('liveBackground').checked = localStorage.getItem(backgroundKey) !== 'off'
     const prefs = JSON.parse(localStorage.getItem(preferenceKey))
     for (const id of ['interval', 'goal']) {
       if ([...$(id).options].some(option => option.value === prefs?.[id])) $(id).value = prefs[id]
@@ -66,16 +68,30 @@ export function createSetup(onChange) {
   })
   $('clearMemo').addEventListener('click', updateNotes)
 
+  function describeAudio() {
+    const background = $('liveBackground').checked
+    message('backgroundHelp', background ?
+      '画面を離れてもマイクとAPIの利用が続きます。iOSの制限で中断する場合があります。' :
+      'ホーム画面への移動や画面ロックで通話を終了します。')
+    const when = background ? 'ロック中や他のアプリの使用中も含め、' : ''
+    message('aiConsentText', live ? when + '通話音声と選択したメモをOpenAIに送り、文字起こしと採点を行うことに同意します。' : standardConsent)
+  }
+  $('liveBackground').onchange = () => {
+    $('allowAI').checked = false
+    describeAudio()
+    try { localStorage.setItem(backgroundKey, $('liveBackground').checked ? 'on' : 'off') } catch {}
+  }
+
   function selectLive(value) {
     live = value
     $('coach').classList.toggle('live-mode', live)
     $('coach').setAttribute('aria-label', live ? 'AI英会話' : '会議英語の定期出題')
-    for (const id of ['liveIntro','liveGuide','liveIntervalLabel','liveLimit','liveNotes','liveCover']) $(id).hidden = !live
+    for (const id of ['liveIntro','liveGuide','liveIntervalLabel','liveLimit','liveNotes','liveCover','liveBackgroundOption']) $(id).hidden = !live
     for (const id of ['regularIntro','sceneGuide','normalIntervalLabel','voiceNote','meetingCover']) $(id).hidden = live
     $('autoOption').hidden = live || !canListen()
     $('startSession').querySelector('span').textContent = live ? 'AIと会話を始める' : '定期出題を始める'
     $('startSession').querySelector('use').setAttribute('href', live ? '#microphone' : '#play')
-    message('aiConsentText', live ? '通話中の音声と選択したメモをOpenAIに送り、文字起こしと採点を行うことに同意します。' : standardConsent)
+    describeAudio()
     message('firstNote', live ? '開始後にマイクの使用を許可してください。' : standardNote)
     select(live)
   }
@@ -147,7 +163,7 @@ export function createSetup(onChange) {
     try { localStorage.setItem(preferenceKey, JSON.stringify({ interval, goal })) } catch {}
     if (live) {
       const notes = $('liveNotes').open && $('useLiveNotes').checked ? $('minutes').value.trim() : ''
-      return { live, goal: Number(goal), delay: Number($('liveInterval').value) * 1000, notes, password: $('pass').value }
+      return { live, background: $('liveBackground').checked, goal: Number(goal), delay: Number($('liveInterval').value) * 1000, notes, password: $('pass').value }
     }
     return { ai: useAI, goal: Number(goal), delay: Number(interval) * 1000, auto: canListen() && $('autoMic').checked }
   }

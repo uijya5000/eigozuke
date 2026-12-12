@@ -94,10 +94,12 @@ function updateTrack() {
   $('jp').textContent = current().japanese
   updateQueue()
   if (!training && 'mediaSession' in navigator && window.MediaMetadata) {
-    navigator.mediaSession.metadata = new MediaMetadata({
-      title: current().japanese, artist: 'えいご漬け',
-      artwork: [{ src: 'icon.png', sizes: '1024x1024', type: 'image/png' }]
-    })
+    try {
+      navigator.mediaSession.metadata = new MediaMetadata({
+        title: current().japanese, artist: 'えいご漬け',
+        artwork: [{ src: 'icon.png', sizes: '1024x1024', type: 'image/png' }]
+      })
+    } catch { /* Some browsers limit system media controls. */ }
   }
   if (matchMedia('(min-width:801px)').matches && !rows[index].hidden) {
     const list = $('tracks')
@@ -337,7 +339,7 @@ function changeMode(mode) {
   press($('listen'), !speak && !meeting)
   press($('speak'), speak)
   if (meeting) {
-    if ('mediaSession' in navigator) navigator.mediaSession.metadata = null
+    try { if ('mediaSession' in navigator) navigator.mediaSession.metadata = null } catch {}
   } else select(index)
 }
 function review(text, latency) {

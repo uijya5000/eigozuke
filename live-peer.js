@@ -3,6 +3,7 @@ const unreadable = 'AIからの応答を読み取れませんでした。'
 const disconnected = '音声通話が切れました。通信状況を確認して、もう一度お試しください。'
 const unavailable = 'AIとの音声通話を開始できませんでした。通信状況を確認して、もう一度お試しください。'
 const microphone = 'マイクを使用できません。接続とブラウザのマイクの許可を確認してください。'
+const micEnded = 'マイクの入力が停止しました。通話やイヤホンの接続を確認して、もう一度お試しください。'
 const unsupported = 'このブラウザでは通話できません。HTTPSのページをSafariなどで開いてください。'
 // Never display untrusted upstream content, even if an old deployment
 // responds with a plain error or a proxy substitutes its own response.
@@ -25,9 +26,10 @@ const statusCodes = { 400: 'REQUEST', 401: 'PASSWORD', 402: 'BILLING', 403: 'MOD
   429: 'LIMIT', 502: 'PROVIDER', 503: 'CONFIG', 504: 'TIMEOUT' }
 
 // One instance owns one call. Neither the password nor the SDP is persisted.
-export function createLivePeer({ audio, onEvent, onOpen, onError, onBlocked }) {
+export function createLivePeer({ audio, onEvent, onOpen, onError, onBlocked, onMicInterrupted }) {
   const abort = new AbortController()
   let peer, channel, mic, remote, timer, disconnectTimer
+  let sender, pendingMic, refreshing = false, interrupted = false
   let started = false, opened = false, closed = false, muted = false
   let playbackAttempt = 0
   let resolveClose
@@ -35,7 +37,7 @@ export function createLivePeer({ audio, onEvent, onOpen, onError, onBlocked }) {
 
   function stopTracks(stream) {
     for (const track of stream?.getTracks() ?? []) {
-      track.onended = null
+      track.onended = track.onmute = track.onunmute = null
       track.stop()
     }
   }
@@ -56,6 +58,8 @@ export function createLivePeer({ audio, onEvent, onOpen, onError, onBlocked }) {
       peer.close()
     }
     stopTracks(mic)
+    stopTracks(pendingMic)
+    pendingMic = null
     stopTracks(remote)
     if (audio.srcObject === remote || !audio.srcObject) {
       audio.pause()
@@ -74,7 +78,88 @@ export function createLivePeer({ audio, onEvent, onOpen, onError, onBlocked }) {
   function mute(value) {
     if (closed) return
     muted = Boolean(value)
-    for (const track of mic?.getAudioTracks() ?? []) track.enabled = !muted
+    const enabled = !muted
+    for (const track of mic?.getAudioTracks() ?? []) {
+      if (track.enabled !== enabled) track.enabled = enabled
+    }
+    checkMic()
+  }
+
+  function checkMic() {
+    if (closed || !mic) return
+    const track = mic.getAudioTracks()[0]
+    if (!track || track.readyState === 'ended') return fail(micEnded, 'MIC')
+    const lost = Boolean(track.muted && track.enabled)
+    if (lost === interrupted) return
+    interrupted = lost
+    onMicInterrupted?.(lost)
+  }
+
+  function watchMic(stream) {
+    const track = stream.getAudioTracks()[0]
+    track.onmute = track.onunmute = () => { if (stream === mic) checkMic() }
+    track.onended = () => { if (stream === mic) fail(micEnded, 'MIC') }
+    mute(muted)
+  }
+
+  function requestMic() {
+    return navigator.mediaDevices.getUserMedia({
+      audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+      video: false,
+    })
+  }
+
+  // Foreground recovery may resume the speaker, never request or enable a mic.
+  function recover() {
+    if (closed || !peer || globalThis.document?.hidden) return
+    checkConnection()
+    checkMic()
+    if (!closed && remote && audio.srcObject === remote && audio.paused) void play()
+  }
+
+  // Only a separate user gesture may replace a still-interrupted microphone.
+  async function refreshMic() {
+    if (closed || !opened || refreshing || globalThis.document?.hidden ||
+        navigator.userActivation?.isActive === false || !sender?.replaceTrack) return false
+    checkMic()
+    if (closed || muted || !interrupted) return false
+    refreshing = true
+    return Promise.race([replaceMic(), canceled])
+  }
+
+  async function replaceMic() {
+    const previous = mic
+    const oldTrack = previous.getAudioTracks()[0]
+    try {
+      const stream = await requestMic()
+      const track = stream.getAudioTracks()[0]
+      if (track === oldTrack) return false
+      pendingMic = stream
+      checkMic()
+      if (closed || muted || !interrupted || globalThis.document?.hidden ||
+          !track || track.readyState === 'ended') return false
+      // Do not transmit before replaceTrack resolves and privacy is rechecked.
+      track.enabled = false
+      await sender.replaceTrack(track)
+      if (closed) return false
+      if (globalThis.document?.hidden) {
+        try { await sender.replaceTrack(oldTrack) }
+        catch { return fail(micEnded, 'MIC') }
+        return false
+      }
+      mic = stream
+      pendingMic = null
+      stopTracks(previous)
+      watchMic(stream)
+      return !closed && !track.muted
+    } catch {
+      // A denied grant or rejected replacement leaves the existing call intact.
+      return false
+    } finally {
+      stopTracks(pendingMic)
+      pendingMic = null
+      refreshing = false
+    }
   }
 
   async function play() {
@@ -130,10 +215,7 @@ export function createLivePeer({ audio, onEvent, onOpen, onError, onBlocked }) {
       audio.srcObject = remote
       void play()
     }
-    for (const track of mic.getAudioTracks()) {
-      track.onended = () => fail('マイクの入力が停止しました。通話やイヤホンの接続を確認して、もう一度お試しください。', 'MIC')
-      peer.addTrack(track, mic)
-    }
+    sender = peer.addTrack(mic.getAudioTracks()[0], mic)
 
     channel = peer.createDataChannel('oai-events', { ordered: true })
     channel.onerror = channel.onclose = () => fail(disconnected)
@@ -173,10 +255,7 @@ export function createLivePeer({ audio, onEvent, onOpen, onError, onBlocked }) {
       audio.playsInline = true
       audio.setAttribute?.('playsinline', '')
       audio.play()?.catch(() => {})
-      const stream = await navigator.mediaDevices.getUserMedia({
-        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
-        video: false,
-      })
+      const stream = await requestMic()
       // Permission prompts cannot be aborted, so release late grants immediately.
       if (closed) {
         stopTracks(stream)
@@ -186,7 +265,8 @@ export function createLivePeer({ audio, onEvent, onOpen, onError, onBlocked }) {
       clearTimeout(timer)
       timer = setTimeout(() => fail(messages.TIMEOUT, 'TIMEOUT'), 35000)
       if (!mic.getAudioTracks().length) return fail(microphone, 'MIC')
-      mute(muted)
+      watchMic(mic)
+      if (closed) return false
       setupPeer()
       const offer = await peer.createOffer()
       if (closed) return false
@@ -221,5 +301,5 @@ export function createLivePeer({ audio, onEvent, onOpen, onError, onBlocked }) {
     }
   }
 
-  return { connect, send, close, mute, play }
+  return { connect, send, close, mute, play, recover, refreshMic }
 }
