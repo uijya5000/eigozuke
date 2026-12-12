@@ -24,7 +24,7 @@ export function openLiveRoom({ goal, delay, password, notes }, onCorrect, onFini
       dialogue.start()
     },
     onEvent: event => dialogue.handle(event),
-    onError: message => end('error', message),
+    onError: (message, code) => end('error', message, code),
     onBlocked() {
       blocked = true
       $('livePlay').hidden = false
@@ -94,10 +94,10 @@ export function openLiveRoom({ goal, delay, password, notes }, onCorrect, onFini
     for (const id of ['userLine','aiLine','liveFeedback','liveExample']) say(id, '')
   }
 
-  function end(reason, error) {
+  function end(reason, error, code) {
     if (closed) return
     close()
-    onFinish(reason, reason === 'done' ? summary : error)
+    onFinish(reason, reason === 'done' ? summary : error, code)
   }
 
   const timer = setInterval(() => {
@@ -106,14 +106,14 @@ export function openLiveRoom({ goal, delay, password, notes }, onCorrect, onFini
     if (until <= 0) elapsed += now - lastTick
     lastTick = now
     say('liveTime', time(Math.floor(elapsed / 1000)))
-    if (elapsed >= 600000) return end('error', '会話が10分に達したため終了しました。続ける場合はもう一度開始してください。')
+    if (elapsed >= 600000) return end('ended', '会話が10分に達したため終了しました。続ける場合はもう一度開始してください。')
     if (state === 'thinking' && now - stateSince >= 35000) {
       return end('error', '応答がなかったため通話を終了しました。通信状況を確認してください。')
     }
     if (until > 0) display()
     if (muted || blocked) idleSince = null
     if (idleSince && now - idleSince >= 30000) {
-      if (reminders >= 2) return end('error', 'しばらく回答がなかったため通話を終了しました。')
+      if (reminders >= 2) return end('ended', 'しばらく回答がなかったため通話を終了しました。')
       reminders++
       dialogue.repeat()
     }

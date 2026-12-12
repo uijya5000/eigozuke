@@ -162,6 +162,22 @@
    <button class="primary" id="startSession"><svg class="i"><use href="#play"/></svg><span>定期出題を始める</span></button>
    <p id="firstNote" class="note">1問目はすぐに流れます。先に音楽を止めてください。</p>
   </div>
+  <section id="liveFailure" hidden aria-labelledby="liveFailureTitle">
+   <div role="alert">
+    <h2 id="liveFailureTitle" tabindex="-1"></h2>
+    <p id="liveFailureMessage"></p>
+   </div>
+   <div id="billingHelp" hidden>
+    <p>ChatGPTの月額料金とAPIの料金は別です。APIキーを作った組織で、残高と支払い方法を確認してください。</p>
+    <a id="liveBilling" class="primary" href="https://platform.openai.com/settings/organization/billing/overview" target="_blank" rel="noopener noreferrer">OpenAIで残高を確認 ↗</a>
+    <p class="note">残高がある場合は<a href="https://platform.openai.com/settings/organization/limits" target="_blank" rel="noopener noreferrer">利用上限</a>もご確認ください。入金後、反映まで数分かかる場合があります。</p>
+   </div>
+   <button class="primary" id="liveRetry">同じ設定でもう一度接続</button>
+   <p class="note" id="liveRetryNote"></p>
+   <button class="link" id="liveBack">設定に戻る</button>
+   <button class="link" id="livePractice">収録済みの会議で練習する</button>
+   <p class="note" id="liveFailureCode"></p>
+  </section>
   <section id="liveRoom" hidden aria-label="音声通話">
    <div class="session-bar"><b>正解 <span id="liveCount"></span></b><span id="liveTime">0:00</span><button id="liveStop"><span></span>終了</button></div>
    <progress id="liveProgress" value="0" max="3" aria-label="会話の正解数"></progress>

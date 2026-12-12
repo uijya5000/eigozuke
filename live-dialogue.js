@@ -1,5 +1,10 @@
 import { stopRequested } from './meeting-voice.js'
 
+function billingError(error) {
+  return ['insufficient_quota', 'billing_hard_limit_reached', 'billing_not_active']
+    .some(code => code === error?.code || code === error?.type)
+}
+
 // Speech detection on the server creates the learner's response automatically.
 // We request audio only for the opening, tool follow-ups and scheduled questions.
 export function createDialogue({ goal, delay, send, onLine, onState, onGrade, onBreak, onFinish }) {
@@ -12,10 +17,10 @@ export function createDialogue({ goal, delay, send, onLine, onState, onGrade, on
     clearTimeout(timer)
     captions.clear()
   }
-  function finish(reason, error = '') {
+  function finish(reason, error = '', code) {
     if (closed) return
     close()
-    onFinish(reason, error)
+    onFinish(reason, error, code)
   }
   function fail(message) { finish('error', message) }
   function emit(event) {
@@ -83,6 +88,8 @@ export function createDialogue({ goal, delay, send, onLine, onState, onGrade, on
     if (response.id) responses.add(response.id)
     if (response.status === 'cancelled') return
     if (response.status !== 'completed') {
+      const error = response.status_details?.error
+      if (billingError(error)) return finish('error', 'OpenAI APIの残高と課金設定を確認してください。', 'BILLING')
       return fail('AIの応答が途中で終了しました。利用枠や通信状況を確認してください。')
     }
     const output = response.output || []
@@ -104,8 +111,8 @@ export function createDialogue({ goal, delay, send, onLine, onState, onGrade, on
     if (type === 'error') {
       const code = event.error?.code
       if (code === 'conversation_already_has_active_response' || code === 'response_cancel_not_active') return
-      return fail(code === 'insufficient_quota' ? 'OpenAI APIの残高を確認してください。' :
-        '音声対話を続けられませんでした。接続と音声モデルの設定を確認してください。')
+      if (billingError(event.error)) return finish('error', 'OpenAI APIの残高と課金設定を確認してください。', 'BILLING')
+      return fail('音声対話を続けられませんでした。接続と音声モデルの設定を確認してください。')
     }
     if (type === 'conversation.item.input_audio_transcription.completed') {
       if (event.transcript && stopRequested(event.transcript)) return finish('stopped')

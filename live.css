@@ -69,3 +69,14 @@ nav button{padding-inline:16px}
  .live-mode #aiSetup{padding-bottom:8px;margin-bottom:10px}
  .live-mode #startSession{margin-top:10px}
 }
+
+#liveFailure{line-height:1.7;font-size:15px;overflow-wrap:anywhere}
+#liveFailureTitle{outline:none;font-size:20px}
+#liveFailureMessage{color:#4b5168;font-size:14px}
+#billingHelp{padding:15px 16px;margin:16px 0 4px;background:#f4f4fc;border-radius:16px;font-size:14px}
+#billingHelp .note a{color:var(--brand)}
+#liveBilling{display:flex;align-items:center;justify-content:center;text-decoration:none;padding-inline:10px;margin:12px 0}
+#billingHelp:not([hidden])+#liveRetry{background:var(--tint);color:var(--brand);box-shadow:none}
+#liveFailure .link{display:flex;width:100%;margin:2px 0}
+#liveFailureCode{font:12px/1.4 ui-monospace,monospace;text-align:center;border-top:1px solid var(--line);margin-top:10px;padding-top:14px}
+#liveRetryNote{margin-bottom:8px}

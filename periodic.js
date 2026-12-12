@@ -29,6 +29,7 @@ export function initCoach({ toast, onCorrect }) {
   const playback = createPlayback($('questionAudio'), $('audioStatus'))
   const setup = createSetup(ai => scenes(ai ? [] : localList()))
   let session, timer, cancelMic, request, wakeLock, liveRoom
+  let retry, retryTimer
   let next = 0
   try { next = meetings.findIndex(m => m.id === localStorage.getItem('eigo.nextScene')) } catch {}
   if (next < 0) next = 0
@@ -44,7 +45,7 @@ export function initCoach({ toast, onCorrect }) {
   }
 
   function view(id) {
-    for (const section of ['sessionSetup', 'sessionLive', 'sessionDone', 'liveRoom']) $(section).hidden = section !== id
+    for (const section of ['sessionSetup', 'sessionLive', 'sessionDone', 'liveRoom', 'liveFailure']) $(section).hidden = section !== id
     if (!$('coach').hidden) window.scrollTo(0, 0)
   }
 
@@ -88,6 +89,7 @@ export function initCoach({ toast, onCorrect }) {
   }
 
   function stop() {
+    clearRetry()
     release()
     session = null
     setup.resetAccess()
@@ -105,6 +107,7 @@ export function initCoach({ toast, onCorrect }) {
 
   function pause() {
     setup.stopMemo()
+    if (retry && !retry.billing) expireRetry()
     if (!session || session.done) return playback.cancel()
     if (liveRoom) {
       stop()
@@ -279,31 +282,91 @@ export function initCoach({ toast, onCorrect }) {
     replay('reply')
   }
 
+  function clearRetry() {
+    clearTimeout(retryTimer)
+    retry = null
+    $('liveRetry').hidden = true
+    say('liveRetryNote', '')
+  }
+
+  function expireRetry() {
+    if (!retry) return
+    clearRetry()
+    say('liveRetryNote', '再接続用の入力情報を消去しました。設定画面からもう一度開始できます。')
+  }
+
+  function showFailure(settings, message, code = 'CONNECTION') {
+    const billing = code === 'BILLING'
+    const wrongPassword = code === 'PASSWORD'
+    const titles = {
+      PASSWORD: 'パスワードが一致しません',
+      BILLING: 'APIの利用枠を確認してください',
+      API_KEY: 'OpenAIの認証に失敗しました',
+      MIC: 'マイクを利用できません',
+      LIMIT: '現在、接続が混み合っています',
+      TIMEOUT: '接続がタイムアウトしました'
+    }
+    say('liveFailureTitle', titles[code] || '通話を接続できませんでした')
+    say('liveFailureMessage', billing ? '練習用パスワードは確認できました。マイクは停止しています。' : message)
+    say('liveFailureCode', '確認コード　' + code)
+    say('liveBack', wrongPassword ? '練習用パスワードを再入力' : '設定に戻る')
+    $('billingHelp').hidden = !billing
+    $('liveBack').className = wrongPassword ? 'primary' : 'link'
+
+    // Retain the attempt in this tab only. No browser storage or automatic retries.
+    if (!wrongPassword && !document.hidden) {
+      retry = { settings, billing, expires: Date.now() + 300000 }
+      retryTimer = setTimeout(expireRetry, 300000)
+      $('liveRetry').hidden = false
+      say('liveRetryNote', '再接続のため、このタブで入力情報を最大5分間保持します。「設定に戻る」で消去できます。')
+    }
+    view('liveFailure')
+    $('liveFailureTitle').focus({ preventScroll: true })
+  }
+
   function startLive(settings) {
-    const { goal } = settings
-    session = { live: true }
-    keepAwake(session)
+    const active = session = { live: true }
+    keepAwake(active)
     view('liveRoom')
     $('coach').classList.add('on-call')
-    liveRoom = openLiveRoom(settings, onCorrect, (reason, text) => {
+    setup.resetAccess()
+    const room = openLiveRoom(settings, onCorrect, (reason, text, code) => {
+      if (active !== session) return
       if (reason === 'done') {
         session.done = true
         release()
         $('coach').classList.remove('on-call')
         $('lastReply').hidden = true
-        say('scoreTitle', goal + '問正解！')
+        say('scoreTitle', settings.goal + '問正解！')
         say('summaryText', text)
         view('sessionDone')
+      } else if (reason === 'error') {
+        release()
+        session = null
+        $('coach').classList.remove('on-call')
+        showFailure(settings, text, code)
       } else {
         stop()
-        if (reason === 'error') {
-          say('setupError', text)
-          $('setupError').scrollIntoView({ block: 'center' })
-        } else toast('通話を終了しました')
+        toast(text || '通話を終了しました')
       }
     })
-    setup.resetAccess()
+    // Permission and capability errors may have ended the attempt synchronously.
+    if (session === active) liveRoom = room
+    else room.close()
   }
+
+  $('liveRetry').onclick = () => {
+    if (session || !retry || document.hidden) return
+    if (Date.now() >= retry.expires) return expireRetry()
+    const { settings } = retry
+    clearRetry()
+    startLive(settings)
+  }
+  $('liveBack').onclick = () => {
+    stop()
+    $('pass').focus()
+  }
+  $('livePractice').onclick = () => $('meeting').click()
 
   async function start() {
     const settings = setup.read()
@@ -353,7 +416,10 @@ export function initCoach({ toast, onCorrect }) {
     clearActivity()
     schedule()
   }
-  document.addEventListener('visibilitychange', () => { if (document.hidden) pause() })
-  window.addEventListener('pagehide', pause)
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) pause()
+    else if (retry && Date.now() >= retry.expires) expireRetry()
+  })
+  window.addEventListener('pagehide', () => { expireRetry(); pause() })
   return { stop, pause, selectLive: setup.selectLive }
 }
