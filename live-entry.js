@@ -1,6 +1,7 @@
 // This entry is deliberately outside the offline cache. Earlier workers serve
 // the old app at / even with a fresh query string, until the next navigation.
-const destination = location.pathname.endsWith('/phrases.html') ? './?make=1' : './?mode=live'
+const destination = location.pathname.endsWith('/phrases.html') ? './?make=1'
+  : location.pathname.endsWith('/listen.html') ? './' : './?mode=live'
 const version = document.querySelector('meta[name="app-version"]').content
 const workers = navigator.serviceWorker
 let finished = false

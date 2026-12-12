@@ -2,10 +2,12 @@ import { initCoach } from './periodic.js'
 import basePhrases from './phrases.js'
 import { initDecks } from './decks.js'
 import { devicePlayer } from './phrase-speech.js'
+import { createListeningMedia } from './listening-media.js'
 import { matches, recognize, voiceAvailable } from './voice.js'
 
 const $ = id => document.getElementById(id)
 const nativeAudio = $('audio')
+const recording = createListeningMedia(nativeAudio)
 let audio = nativeAudio, audioURL, activeDeck
 let phrases = basePhrases, rows
 const pad = n => String(n).padStart(2, '0')
@@ -173,6 +175,10 @@ function loaded() {
   audio.playbackRate = prefs.rate
 }
 
+function configureRecording() {
+  recording.configure(audio === nativeAudio && !training && !inMeeting, prefs.repeat === 1)
+}
+
 async function play() {
   if (finished) select(0)
   if (audio.error) {
@@ -180,7 +186,7 @@ async function play() {
     audio.load()
   }
   audio.playbackRate = prefs.rate
-  try { await audio.play() }
+  try { await (audio === nativeAudio ? recording.play() : audio.play()) }
   catch (error) {
     if (error.name !== 'AbortError') toast('再生できません。通信と音量を確認して、もう一度タップしてください。')
   }
@@ -260,8 +266,10 @@ function pauseLesson() {
   settle()
 }
 
-function installDeck(deck) {
+function installDeck(deck, { preserveIndex = false } = {}) {
+  const keepPosition = preserveIndex && deck && activeDeck?.id === deck.id && index < deck.phrases.length
   pauseLesson()
+  recording.reset()
   audio.destroy?.()
   if (audioURL) URL.revokeObjectURL(audioURL)
   audioURL = null
@@ -270,8 +278,8 @@ function installDeck(deck) {
   filtering = false
   $('deckName').textContent = deck?.title ?? '基本のフレーズ'
   $('audioKind').hidden = !deck
-  $('audioKind').textContent = !deck ? '' : deck.audio ? 'AIが生成した音声です。'
-    : '端末の音声を使用中です。画面を離れると一時停止します。'
+  $('audioKind').textContent = !deck ? '' : deck.audio ? 'OpenAIで生成した音声です。'
+    : '端末の読み上げはホーム画面に戻ると停止します。'
   if (deck && !deck.audio) {
     audio = devicePlayer(phrases, message => {
       if (training) stopClip()
@@ -283,11 +291,13 @@ function installDeck(deck) {
     if (deck) audioURL = URL.createObjectURL(deck.audio)
     nativeAudio.src = audioURL ?? 'lesson.m4a'
   }
+  configureRecording()
   nativeAudio.load()
   bindAudio(audio)
   audio.playbackRate = prefs.rate
   buildRows()
-  select(deck ? 0 : Math.max(0, phrases.findIndex(p => p.id === prefs.id)))
+  const first = deck ? 0 : Math.max(0, phrases.findIndex(p => p.id === prefs.id))
+  select(keepPosition ? index : first)
   playState()
 }
 
@@ -302,6 +312,7 @@ $('favorites').onclick = () => { filtering = !filtering; updateQueue() }
 $('save').onclick = () => favorite(index)
 
 function settings() {
+  configureRecording()
   $('speed').textContent = (prefs.rate % 1 ? prefs.rate : prefs.rate.toFixed(1)) + '×'
   $('rate').value = prefs.rate
   $('showEnglish').checked = prefs.english
@@ -406,6 +417,7 @@ function changeMode(mode) {
   settle()
   resetPractice()
   training = speak
+  configureRecording()
   document.body.classList.toggle('training', speak)
   $('training').hidden = !speak
   $('listening').hidden = speak

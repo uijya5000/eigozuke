@@ -1,3 +1,4 @@
+import { textService } from './provider-info.js'
 import { createLessons } from './live-lessons.js'
 import { initMemoVoice } from './memo-voice.js'
 import { canListen } from './meeting-voice.js'
@@ -10,7 +11,7 @@ const endpoint = new URL('./api/coach', import.meta.url)
 const message = (id, text) => { $(id).textContent = text }
 
 export function createSetup(onChange) {
-  let useAI = false, ready = false, live = false, probe
+  let useAI = false, ready = false, live = false, probe, provider
   const memo = initMemoVoice({
     textarea: $('minutes'), button: $('memoRecord'), status: $('recordStatus'),
     consent: $('memoConsent'), language: $('memoLanguage')
@@ -51,7 +52,6 @@ export function createSetup(onChange) {
     } catch { message('memoStatus', 'ブラウザ内のメモを消去できませんでした。') }
   }
 
-  const standardConsent = $('aiConsentText').textContent
   const standardNote = $('firstNote').textContent
 
   const lessons = createLessons(() => {
@@ -81,7 +81,8 @@ export function createSetup(onChange) {
       'ホーム画面への移動や画面ロックで通話を終了します。')
     const when = background ? 'ロック中や他のアプリの使用中も含め、' : ''
     const material = { daily: '場面', meeting: '選択した議事録', topic: 'テーマ', news: 'テーマとニュースの見出し' }[lessons.mode()]
-    message('aiConsentText', live ? when + '通話音声、' + material + '、役割をOpenAIに送り、文字起こしと採点を行うことに同意します。' : standardConsent)
+    message('aiConsentText', live ? when + '通話音声、' + material + '、役割をOpenAIに送り、文字起こしと採点を行うことに同意します。' :
+      provider ? '作問のためにメモを、採点のために問題と回答文を' + provider.name + 'へ送信し、API料金がかかることに同意します。' : '')
   }
   $('liveBackground').onchange = () => {
     $('allowAI').checked = false
@@ -117,6 +118,7 @@ export function createSetup(onChange) {
   async function select(ai) {
     probe?.abort()
     resetAccess()
+    provider = null
     useAI = ai
     ready = false
     $('aiSetup').hidden = !ai
@@ -143,12 +145,17 @@ export function createSetup(onChange) {
       if (!res.ok) throw new Error()
       const data = await res.json()
       if (controller !== probe || !useAI) return
+      if (!live && data.configured) {
+        provider = textService(data)
+        describeAudio()
+      }
       ready = data.configured === true
       $('aiAuth').hidden = !ready
       $('aiStatus').classList.toggle('ready', ready)
       $('startSession').disabled = !ready
-      message('aiStatus', ready ? (live ? '接続の準備ができました。' : 'AIが問題を作り、回答の意味を採点します。') :
-        'AIは未設定です。Vercelで OPENAI_API_KEY と EIGOZUKE_PASSWORD を設定し、再デプロイしてください。「収録済みの会議」はすぐに使えます。')
+      message('aiStatus', ready ? (live ? '接続の準備ができました。' : '作問・採点　' + provider.label) :
+        (live ? 'AI英会話にはVercelで OPENAI_API_KEY と EIGOZUKE_PASSWORD を設定してください。' :
+          '作問用のAPIキーと練習用パスワードをVercelで設定してください。「収録済みの会議」はすぐに使えます。'))
     } catch {
       if (controller === probe && useAI) message('aiStatus', live ? '設定を確認できません。通信状況を確認してページを再読み込みしてください。' : 'AIに接続できません。「AIで作問」を押すと再確認できます。収録済みの会議も使えます。')
     } finally { clearTimeout(timeout) }
@@ -164,7 +171,7 @@ export function createSetup(onChange) {
       return
     }
     if (useAI && /^sk-/.test($('pass').value)) {
-      message('setupError', 'OpenAIのキーは入力しないでください。練習用パスワードを使います。')
+      message('setupError', 'APIキーは入力しないでください。練習用パスワードを使います。')
       $('pass').value = ''
       return
     }
@@ -176,17 +183,17 @@ export function createSetup(onChange) {
       const notes = lesson.mode === 'meeting' ? $('minutes').value.trim() : ''
       return { live, lesson, background: $('liveBackground').checked, goal: Number(goal), delay: Number($('liveInterval').value) * 1000, notes, password: $('pass').value }
     }
-    return { ai: useAI, goal: Number(goal), delay: Number(interval) * 1000, auto: canListen() && $('autoMic').checked }
+    return { ai: useAI, provider: provider?.id, goal: Number(goal), delay: Number(interval) * 1000, auto: canListen() && $('autoMic').checked }
   }
   return { read, selectLive, resetAccess, stopMemo: memo.stop, isAI: () => useAI }
 }
 
-export async function requestCoach(body, controller) {
+export async function requestCoach(body, controller, provider) {
   const timeout = setTimeout(() => controller.abort(), 55000)
   try {
     const response = await fetch(endpoint, {
       method: 'POST', cache: 'no-store', redirect: 'error', signal: controller.signal,
-      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + encodeURIComponent($('pass').value) },
+      headers: { 'Content-Type': 'application/json', 'X-Text-Provider': provider, Authorization: 'Bearer ' + encodeURIComponent($('pass').value) },
       body: JSON.stringify(body)
     })
     const result = await response.json()

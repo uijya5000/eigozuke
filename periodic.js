@@ -276,7 +276,7 @@ export function initCoach({ toast, onCorrect }) {
       message('AIが回答を確認しています…', 'busy')
       busy(true)
       const controller = request = new AbortController()
-      result = await requestCoach({ action: 'grade', scene: { prompt, task, english }, answer: text }, controller)
+      result = await requestCoach({ action: 'grade', scene: { prompt, task, english }, answer: text }, controller, session.provider)
       if (request !== controller) return
       request = null
       busy(false)
@@ -424,7 +424,7 @@ export function initCoach({ toast, onCorrect }) {
       // Start synthesis within the actual tap before awaiting the generated lesson.
       playback.play({ reply: "Let's practice." }, 'reply')
       const controller = request = new AbortController()
-      const result = await requestCoach({ action: 'generate', count: settings.goal, notes: $('minutes').value.trim() }, controller)
+      const result = await requestCoach({ action: 'generate', count: settings.goal, notes: $('minutes').value.trim() }, controller, session.provider)
       if (request !== controller) return
       request = null
       if (result.scenes?.length !== settings.goal) {

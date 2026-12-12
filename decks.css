@@ -14,6 +14,11 @@
 #alternatives{color:#505579;border-top:1px solid #e2e3f5;padding-top:7px}
 #pointLink{display:inline-block;color:#4641c2;margin-top:8px;font-size:13px;text-underline-offset:3px}
 #audioKind{margin-top:12px;font-size:12px}
+#upgradeAudio{background:var(--tint);font-size:13px;border-radius:14px;width:100%;margin:6px auto 0;padding:8px;line-height:1.45}
+#upgradeInfo{background:#f6f6fe;padding:14px 16px;border-radius:14px;margin:6px 0 12px}
+#upgradeInfo strong{font-size:16px}
+#upgradeInfo p{margin-bottom:0}
+#deckProvider{font-size:13px;font-weight:600;color:#504cc7;padding:5px 0}
 body:has(.materials[open]){overflow:hidden}
 dialog.materials{width:min(calc(100% - 24px),480px);padding:0 24px 24px;max-height:90vh;max-height:92dvh;overscroll-behavior:contain;scrollbar-width:thin}
 .materials .dialog-head{position:sticky;z-index:1;top:0;background:#fff;padding:14px 0 8px;margin:0}

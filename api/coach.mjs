@@ -1,4 +1,5 @@
 import { createHash, timingSafeEqual } from 'node:crypto'
+import { textProvider, providerMatches, providerChanged, requestText } from '../text-provider.mjs'
 
 const MAX_BYTES = 64 * 1024
 const text = { type: 'string' }
@@ -84,22 +85,23 @@ function exercise(body) {
   return null
 }
 
-function resultFor(data, count) {
-  if (data.status !== 'completed') return null
-  const message = data.output.find(item => item.type === 'message')
-  const content = message?.content.find(part => part.type === 'output_text')
-  if (!content) return null
-  const result = JSON.parse(content.text)
+function plain(value, max) {
+  return valid(value, max) && !/[\p{Cc}\p{Zl}\p{Zp}<>@]|https?:\/\/|\bsk-[\w-]{12,}/iu.test(value)
+}
+
+function resultFor(result, count) {
+  if (!result || typeof result !== 'object') return null
   if (!count) {
     const { correct, feedback, reply } = result
-    if (typeof correct !== 'boolean' || !valid(feedback) || !valid(reply)) return null
+    if (typeof correct !== 'boolean' || !plain(feedback) || !plain(reply)) return null
     return { correct, feedback, reply }
   }
   if (!Array.isArray(result.scenes) || result.scenes.length !== count) return null
   const scenes = []
-  for (const { topic, prompt, task, english, hint, reply, alternatives } of result.scenes) {
-    if (!valid(topic, 80) || !Array.isArray(alternatives) || alternatives.length < 1 ||
-        alternatives.length > 3 || ![prompt, task, english, hint, reply, ...alternatives].every(v => valid(v))) return null
+  for (const item of result.scenes) {
+    const { topic, prompt, task, english, hint, reply, alternatives } = item ?? {}
+    if (!plain(topic, 80) || !Array.isArray(alternatives) || alternatives.length < 1 ||
+        alternatives.length > 3 || ![prompt, task, english, hint, reply, ...alternatives].every(v => plain(v))) return null
     scenes.push({ topic, prompt, task, english, hint, reply, alternatives })
   }
   return { scenes }
@@ -112,15 +114,15 @@ export default async function coach(req, res) {
     res.setHeader('Content-Type', 'application/json; charset=utf-8')
     res.end(JSON.stringify(data))
   }
-  const { OPENAI_API_KEY: key, EIGOZUKE_PASSWORD: password, OPENAI_MODEL } = process.env
-  const configured = Boolean(key?.trim() && password?.trim())
-  if (req.method === 'GET') return send(200, { configured })
+  const provider = textProvider()
+  if (req.method === 'GET') return send(200, provider.config)
   if (req.method !== 'POST') {
     res.setHeader('Allow', 'GET, POST')
     return send(405, { error: 'この操作には対応していません。' })
   }
-  if (!configured) return send(503, { error: 'AI機能はまだ設定されていません。' })
-  if (!authorized(req.headers.authorization, password)) return send(401, { error: 'パスワードを確認してください。' })
+  if (!provider.config.configured) return send(503, { error: 'AI機能はまだ設定されていません。' })
+  if (!providerMatches(req, provider)) return send(409, { code: 'PROVIDER_CHANGED', error: providerChanged })
+  if (!authorized(req.headers.authorization, process.env.EIGOZUKE_PASSWORD)) return send(401, { error: 'パスワードを確認してください。' })
   if (!/^application\/json(?:\s*;|$)/i.test(req.headers['content-type'] ?? '')) {
     return send(415, { error: 'JSON形式で送信してください。' })
   }
@@ -134,29 +136,14 @@ export default async function coach(req, res) {
   }
   if (!task) return send(400, { error: '議事録は6000文字以内、出題数は1〜10問、回答は1〜300文字で入力してください。' })
 
-  try {
-    const response = await fetch('https://api.openai.com/v1/responses', {
-      method: 'POST',
-      headers: { Authorization: 'Bearer ' + key, 'Content-Type': 'application/json' },
-      signal: AbortSignal.timeout(45000),
-      redirect: 'error',
-      body: JSON.stringify({
-        model: OPENAI_MODEL?.trim() || 'gpt-4.1-mini',
-        store: false,
-        instructions: common + '\n' + task.instructions,
-        input: JSON.stringify(task.input),
-        max_output_tokens: task.tokens,
-        text: { format: { type: 'json_schema', name: 'lesson', strict: true, schema: task.schema } }
-      })
-    })
-    if (response.status === 429) return send(429, { error: 'AIの利用上限に達しました。しばらくしてからお試しください。' })
-    if (response.ok) {
-      const result = resultFor(await response.json(), task.input.count)
-      if (result) return send(200, result)
-    }
-  } catch (err) {
-    if (err.name === 'TimeoutError') return send(504, { error: 'AIの応答がタイムアウトしました。問題数を減らしてお試しください。' })
-  }
-  // Upstream error bodies can contain private input. Never echo or log them.
+  const reply = await requestText(provider, {
+    instructions: common + '\n' + task.instructions,
+    input: JSON.stringify(task.input),
+    max_output_tokens: task.tokens,
+    text: { format: { type: 'json_schema', name: 'lesson', strict: true, schema: task.schema } }
+  }, AbortSignal.timeout(45000))
+  if (reply.error) return send(reply.status, { error: reply.error })
+  const result = resultFor(reply.result, task.input.count)
+  if (result) return send(200, result)
   return send(502, { error: 'AIから結果を取得できませんでした。時間をおいて再度お試しください。' })
 }

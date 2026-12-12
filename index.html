@@ -2,7 +2,7 @@
 <html lang="ja">
 <head>
 <meta charset="utf-8">
-<meta name="app-version" content="e45d5891fca00164">
+<meta name="app-version" content="d4f4f9de879f0634">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>えいご漬け｜聞き流し・反射練習・定期出題・AI英会話</title>
 <meta name="description" content="日本語のあとに3秒考えて、お手本の英語を2回。通勤や散歩の途中でできる、仕事と日常の10フレーズ。">
@@ -102,13 +102,14 @@
      <div class="actions"><button id="retry">もう一度</button><button class="primary" id="advance">次の問題</button></div>
     </div>
    </section>
+   <p class="note" id="audioKind" hidden></p>
+   <button id="upgradeAudio" class="link" aria-haspopup="dialog" hidden><svg class="i" aria-hidden="true"><use href="#sound"/></svg>バックグラウンド用の音声を作る</button>
    <aside id="phrasePoint" hidden>
     <strong>学びのポイント</strong>
     <p id="pointText"></p>
     <p id="alternatives" lang="en" hidden></p>
     <a id="pointLink" target="_blank" rel="noopener noreferrer" hidden></a>
    </aside>
-   <p class="note" id="audioKind" hidden></p>
    <noscript>このアプリを使うにはJavaScriptを有効にしてください。</noscript>
   </div>
  </article>
@@ -207,7 +208,7 @@
       <label class="check"><input type="checkbox" id="liveBackground" checked aria-describedby="backgroundHelp"><span>ホーム画面やロック中も会話を続ける</span></label>
       <p id="backgroundHelp" class="note"></p>
      </div>
-     <label class="check"><input type="checkbox" id="allowAI"><span id="aiConsentText">メモと回答文を作問・採点のためにOpenAIへ送ることに同意します。</span></label>
+     <label class="check"><input type="checkbox" id="allowAI"><span id="aiConsentText"></span></label>
     </div>
     <p class="note">共有の許可がある内容だけを使い、氏名や機密情報は除いてください。AIの利用にはAPI料金がかかります。</p>
    </section>
@@ -337,42 +338,49 @@
 </main>
 <dialog id="deckDialog" class="materials" aria-labelledby="deckHeading">
  <div class="dialog-head">
-  <h2 id="deckHeading"><svg class="i" aria-hidden="true"><use href="#sparkles"/></svg>お題を作る</h2>
+  <h2 id="deckHeading"><svg class="i" aria-hidden="true"><use href="#sparkles"/></svg><span>お題を作る</span></h2>
   <button id="deckClose" class="icon" aria-label="閉じる"><svg class="i"><use href="#cross"/></svg></button>
  </div>
  <form id="deckForm" autocomplete="off">
-  <p class="deck-intro">聞き流しと反射練習で同じ教材を使えます。</p>
-  <div class="deck-tabs" role="group" aria-label="お題の作り方">
-   <button type="button" id="deckTheme" data-source="topic" aria-pressed="true">テーマ</button>
-   <button type="button" id="deckWeb" data-source="web" aria-pressed="false">Web検索</button>
-   <button type="button" id="deckMinutes" data-source="minutes" aria-pressed="false">議事録</button>
+  <div id="deckOptions">
+   <p class="deck-intro">聞き流しと反射練習で同じ教材を使えます。</p>
+   <div class="deck-tabs" role="group" aria-label="お題の作り方">
+    <button type="button" id="deckTheme" data-source="topic" aria-pressed="true">テーマ</button>
+    <button type="button" id="deckWeb" data-source="web" aria-pressed="false">Web検索</button>
+    <button type="button" id="deckMinutes" data-source="minutes" aria-pressed="false">議事録</button>
+   </div>
+   <div id="deckPublic">
+    <label for="deckTopic" id="topicLabel">練習したいテーマ</label>
+    <input id="deckTopic" type="text" maxlength="120" placeholder="例　金利が上がるとどうなる？" enterkeyhint="done" aria-describedby="deckTopicHint">
+    <div id="deckExamples"><button type="button">金融</button><button type="button">SMBC</button><button type="button">海外出張</button><button type="button">日常会話</button></div>
+    <p id="deckTopicHint"></p>
+   </div>
+   <div id="deckPrivate" hidden>
+    <label for="deckNotes">会議メモ・議事録</label>
+    <textarea id="deckNotes" rows="5" maxlength="6000" placeholder="共有できる範囲で決定事項や課題を貼り付けてください。" spellcheck="false"></textarea>
+    <p>6,000文字まで。個人名や機密情報は除いてください。議事録はWeb検索に使いません。</p>
+   </div>
+   <div class="deck-pair">
+    <div><label for="deckLevel">難易度</label>
+     <select id="deckLevel"><option value="easy">初級</option><option value="standard" selected>標準</option><option value="advanced">上級</option></select></div>
+    <div><label for="deckCount">フレーズ数</label>
+     <select id="deckCount"><option value="3">3問</option><option value="5" selected>5問</option><option value="10">10問</option></select></div>
+   </div>
+   <label for="deckAudio">読み上げ音声</label>
+   <select id="deckAudio" aria-describedby="deckAudioHelp">
+    <option value="ai">AI音声（有料・連続再生）</option>
+    <option value="device">端末の音声（画面表示中）</option>
+   </select>
+   <p id="deckAudioHelp"></p>
   </div>
-  <div id="deckPublic">
-   <label for="deckTopic" id="topicLabel">練習したいテーマ</label>
-   <input id="deckTopic" type="text" maxlength="120" placeholder="例　金利が上がるとどうなる？" enterkeyhint="done" aria-describedby="deckTopicHint">
-   <div id="deckExamples"><button type="button">金融</button><button type="button">SMBC</button><button type="button">海外出張</button><button type="button">日常会話</button></div>
-   <p id="deckTopicHint"></p>
+  <div id="upgradeInfo" hidden>
+   <strong id="upgradeTitle"></strong>
+   <p id="upgradeDetail"></p>
   </div>
-  <div id="deckPrivate" hidden>
-   <label for="deckNotes">会議メモ・議事録</label>
-   <textarea id="deckNotes" rows="5" maxlength="6000" placeholder="共有できる範囲で決定事項や課題を貼り付けてください。" spellcheck="false"></textarea>
-   <p>6,000文字まで。個人名や機密情報は除いてください。議事録はWeb検索に使いません。</p>
-  </div>
-  <div class="deck-pair">
-   <div><label for="deckLevel">難易度</label>
-    <select id="deckLevel"><option value="easy">初級</option><option value="standard" selected>標準</option><option value="advanced">上級</option></select></div>
-   <div><label for="deckCount">フレーズ数</label>
-    <select id="deckCount"><option value="3">3問</option><option value="5" selected>5問</option><option value="10">10問</option></select></div>
-  </div>
-  <label for="deckAudio">読み上げ音声</label>
-  <select id="deckAudio" aria-describedby="deckAudioHelp">
-   <option value="device">端末の音声</option>
-   <option value="ai">AI音声を事前生成</option>
-  </select>
-  <p id="deckAudioHelp"></p>
+  <p id="deckProvider" role="status"></p>
   <label for="deckPass">練習用パスワード</label>
   <input id="deckPass" type="password" placeholder="APIキーは入力しないでください" autocomplete="off">
-  <label class="deck-check"><input id="deckSave" type="checkbox"><span>作った教材をこの端末に保存する<small>元の議事録とパスワードは保存しません。</small></span></label>
+  <label class="deck-check" id="deckSaveOption"><input id="deckSave" type="checkbox"><span>作った教材をこの端末に保存する<small>元の議事録とパスワードは保存しません。</small></span></label>
   <label class="deck-check"><input id="deckConsent" type="checkbox"><span id="deckTerms"></span></label>
   <p id="deckError" role="alert"></p>
   <button class="primary" id="deckGenerate" type="submit"><svg class="i" aria-hidden="true"><use href="#sparkles"/></svg><span>5問を作る</span></button>
@@ -411,6 +419,7 @@
   <p id="offline"></p>
   <h3>iPhoneで使うには</h3>
   <p>Safariの共有メニューで「ホーム画面に追加」を選びます。再生はタップで始まります。AirPodsの接続による自動開始には対応していません。</p>
+  <p>本体スピーカーでも、基本のフレーズと事前生成したAI音声はバックグラウンドで再生できます。iOSの制御や着信などで止まることがあります。端末の読み上げは画面表示中のみです。</p>
   <p>再生速度を変えると、考える時間も変わります。通常の1.0倍で3秒です。</p>
  </div>
  <div id="report" hidden>
