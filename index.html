@@ -2,7 +2,7 @@
 <html lang="ja">
 <head>
 <meta charset="utf-8">
-<meta name="app-version" content="400ef3324903c8e6">
+<meta name="app-version" content="1d0c8b5aff9763c8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>えいご漬け｜聞き流し・反射練習・定期出題・AI英会話</title>
 <meta name="description" content="日本語のあとに3秒考えて、お手本の英語を2回。通勤や散歩の途中でできる、仕事と日常の10フレーズ。">
@@ -112,12 +112,31 @@
  <div class="coach-body">
   <div id="sessionSetup">
    <div id="liveIntro" hidden>
-    <h2>AIと英語でミーティング</h2>
+    <h2>今日は何を話しますか？</h2>
     <div id="liveNotice" role="status" hidden>
      <p id="liveNoticeText"></p>
      <button id="liveDiscard" hidden>最初からやり直す</button>
     </div>
-    <p class="note">最初にAIが話しかけます。会話の途中でも「もう少しゆっくり」と日本語で頼めます。</p>
+    <div class="lesson-modes" role="group" aria-label="英会話のモード">
+     <button id="modeDaily" data-mode="daily" aria-pressed="false"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h16a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H9l-5 4v-4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2Z"/><path d="M7 10h.1m4.9 0h.1m4.9 0h.1"/></svg>日常英会話</button>
+     <button id="modeMeeting" data-mode="meeting" aria-pressed="false"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 2h10l5 5v15H5zM14 2v6h6M9 12h7m-7 4h5"/></svg>議事録から練習</button>
+     <button id="modeTopic" data-mode="topic" aria-pressed="false"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h16M3 16h16M10 3 7 21M17 3l-3 18"/></svg>テーマ指定</button>
+     <button id="modeNews" data-mode="news" aria-pressed="true"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h16v14a3 3 0 0 1-3 3H5a3 3 0 0 1-3-3V8h3v10m4-9h8m-8 4h8m-8 4h4"/></svg>最新ニュース</button>
+    </div>
+    <div id="dailyFields" hidden>
+     <label>練習する場面<select id="dailyScene"><option value="">おまかせ</option><option>カフェで注文</option><option>旅行・ホテル</option><option>友人と週末の予定</option><option>買い物・返品</option><option>初対面の雑談</option></select></label>
+    </div>
+    <div id="topicFields" hidden>
+     <label for="liveTopic">話したいテーマ</label>
+     <input id="liveTopic" maxlength="120" autocomplete="off" placeholder="例　SMBCの海外事業戦略">
+     <div id="topicExamples"><button>金融</button><button>SMBC</button><button>生成AI</button><button>海外旅行</button></div>
+     <p class="note">このテーマについて意見を交わします。Web検索は行いません。</p>
+    </div>
+    <div id="newsFields">
+     <label for="newsTopics">ニュースのテーマ</label><span class="news-time">毎朝6時台・日本時間</span>
+     <input id="newsTopics" value="金融、SMBC" maxlength="122" autocomplete="off" aria-describedby="newsHint">
+     <p class="note" id="newsHint">「、」で区切って3件まで。GoogleニュースやBingで検索するため、公開情報だけを入力してください。</p>
+    </div>
    </div>
    <div id="regularIntro">
    <h2>会議の英語を、少しずつ</h2>
@@ -128,9 +147,9 @@
    </div>
    </div>
    <section id="aiSetup" hidden>
-    <details id="liveNotes" hidden><summary>会議メモを使う <span class="optional">任意</span><span id="liveNoteFlag"></span></summary></details>
+    <details id="liveNotes" hidden><summary>会議メモを使う <span id="liveNoteFlag"></span></summary></details>
     <div id="memoFields">
-    <label for="minutes">会議メモ・議事録 <span class="optional">任意</span></label>
+    <label for="minutes">会議メモ・議事録 <span class="optional" id="memoOptional">任意</span></label>
     <textarea id="minutes" rows="4" maxlength="6000" placeholder="議事録を貼り付けるか、下の音声メモを使えます。空欄なら一般的な会議を題材にします。" autocomplete="off" spellcheck="false"></textarea>
     <div class="memo-controls"><button id="saveMemo">この端末に保存</button><button id="clearMemo">メモを消去</button></div>
     <p class="note" id="memoStatus" role="status"></p>
@@ -145,10 +164,30 @@
      <p id="recordStatus" class="note" role="status"></p>
     </details>
     </div>
+    <details id="roleSettings" hidden>
+     <summary>難易度と役割<span id="levelLabel">標準</span></summary>
+     <label>英語の難易度<select id="liveLevel"><option value="easy">初級・ゆっくり</option><option value="standard" selected>標準</option><option value="advanced">上級・自然な速さ</option></select></label>
+     <label>あなたの役割 <span class="optional">任意</span><input id="learnerRole" maxlength="60" autocomplete="off" placeholder="例　日本の銀行員"></label>
+     <label>AIの役割 <span class="optional">任意</span><input id="aiRole" maxlength="60" autocomplete="off" placeholder="例　海外の機関投資家"></label>
+     <p class="note">個人名を含めず、立場や職種を入力してください。</p>
+    </details>
     <p class="note" id="aiStatus" role="status"></p>
     <div id="aiAuth" hidden>
      <label for="pass">練習用パスワード</label>
      <input type="password" id="pass" autocomplete="off" placeholder="APIキーは入力しないでください">
+     <div id="newsActions" hidden>
+      <div class="news-buttons">
+       <button id="previewNews">見出しを確認</button>
+       <button id="saveNews">毎朝のテーマに設定</button>
+      </div>
+      <p id="newsResult" class="note" role="status"></p>
+      <div class="news-items" id="newsList" hidden></div>
+      <details id="scheduleSettings">
+       <summary>毎朝の検索について</summary>
+       <p class="note">初期テーマは金融とSMBCです。設定は同じ練習用パスワードを使う人で共有し、テーマをこの端末にも保存します。自動検索を止めても、通話開始時には検索できます。</p>
+       <div class="news-buttons"><button id="loadNews">登録テーマを読み込む</button><button id="stopNews">自動検索を停止</button></div>
+      </details>
+     </div>
      <label id="useNotesOption" class="check" hidden><input type="checkbox" id="useLiveNotes"><span>表示した会議メモをこの会話に使う</span></label>
      <div id="liveBackgroundOption" hidden>
       <label class="check"><input type="checkbox" id="liveBackground" checked aria-describedby="backgroundHelp"><span>ホーム画面やロック中も会話を続ける</span></label>
@@ -188,6 +227,7 @@
    <p class="note" id="liveFailureCode"></p>
   </section>
   <section id="liveRoom" hidden aria-label="音声通話">
+   <p id="lessonTitle"></p>
    <div class="session-bar"><b>正解 <span id="liveCount"></span></b><span id="liveTime">0:00</span><button id="liveStop"><span></span>終了</button></div>
    <p class="note" id="liveBackgroundState"></p>
    <progress id="liveProgress" value="0" max="3" aria-label="会話の正解数"></progress>
@@ -248,6 +288,10 @@
    <p class="note">音楽は移動先で再生してください。</p>
    <button class="link" id="restartSession">もう一度設定する</button>
   </div>
+  <details id="sessionNews" hidden>
+   <summary>この会話のニュースと出典</summary>
+   <div class="news-items" id="liveArticles"></div>
+  </details>
   <p class="note" id="audioStatus" role="status"></p>
  </div>
  <audio id="liveAudio" autoplay playsinline></audio>
@@ -256,7 +300,7 @@
 <aside class="panel" id="scenePanel" hidden>
  <section id="liveGuide" hidden>
   <h2><svg class="i"><use href="#wave"/></svg>会話のイメージ</h2>
-  <p>金曜までに資料を送ると伝えてみましょう。</p>
+  <p id="exampleCue">金曜までに資料を送ると伝えてみましょう。</p>
   <div class="sample-ai"><b>AI</b><p lang="en">When can you send me the slides?</p></div>
   <div class="sample-user"><b>あなた</b><p lang="en">I can send them by Friday.</p></div>
   <div class="sample-ai"><b>AI</b><p lang="en">Great, thanks. Could you include the latest numbers?</p></div>

@@ -15,6 +15,9 @@ const messages = {
   LIMIT: '現在、接続が集中しています。少し待ってから再度お試しください。',
   CONFIG: 'Vercelで音声通話の設定を確認してください。',
   SETTINGS: 'OpenAIが通話の設定を受け付けませんでした。音声モデルと設定を確認してください。',
+  NEWS_UNAVAILABLE: 'ニュースを取得できませんでした。少し待って再試行するか、テーマ指定で練習できます。',
+  NEWS_EMPTY: '直近7日間に出典と日付を確認できる見出しがありません。短いキーワードに変えてください。',
+  LESSON: '会話モードとテーマの入力内容を確認してください。',
   REQUEST: '入力内容を確認してください。会議メモは6,000文字までです。',
   SDP: '端末とAIの間で音声の接続情報を交換できませんでした。再接続してください。',
   TIMEOUT: 'AIの応答がタイムアウトしました。通信状況を確認して再接続してください。',
@@ -26,7 +29,7 @@ const statusCodes = { 400: 'REQUEST', 401: 'PASSWORD', 402: 'BILLING', 403: 'MOD
   429: 'LIMIT', 502: 'PROVIDER', 503: 'CONFIG', 504: 'TIMEOUT' }
 
 // One instance owns one call. Neither the password nor the SDP is persisted.
-export function createLivePeer({ audio, background = false, onEvent, onOpen, onError, onBlocked, onMicInterrupted }) {
+export function createLivePeer({ audio, background = false, onEvent, onOpen, onNews, onError, onBlocked, onMicInterrupted }) {
   const abort = new AbortController()
   let peer, channel, mic, remote, timer, disconnectTimer, backgroundDeadline
   let sender, pendingMic, refreshing = false, interrupted = false, inputEnded = false
@@ -269,7 +272,7 @@ export function createLivePeer({ audio, background = false, onEvent, onOpen, onE
     return Promise.race([start(options), canceled])
   }
 
-  async function start({ password, notes = '' }) {
+  async function start({ password, notes = '', lesson }) {
     if (!globalThis.navigator?.mediaDevices?.getUserMedia || !globalThis.RTCPeerConnection) {
       fail(unsupported, 'BROWSER')
       return false
@@ -290,7 +293,7 @@ export function createLivePeer({ audio, background = false, onEvent, onOpen, onE
       }
       mic = stream
       clearTimeout(timer)
-      timer = setTimeout(() => fail(messages.TIMEOUT, 'TIMEOUT'), 35000)
+      timer = setTimeout(() => fail(messages.TIMEOUT, 'TIMEOUT'), lesson?.mode === 'news' ? 45000 : 35000)
       if (!mic.getAudioTracks().length) return fail(microphone, 'MIC')
       watchMic(mic)
       if (closed) return false
@@ -303,7 +306,7 @@ export function createLivePeer({ audio, background = false, onEvent, onOpen, onE
         method: 'POST', mode: 'same-origin', redirect: 'error', cache: 'no-store',
         signal: abort.signal,
         headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + encodeURIComponent(password) },
-        body: JSON.stringify({ sdp: offer.sdp, notes }),
+        body: JSON.stringify({ sdp: offer.sdp, notes, lesson }),
       })
       if (closed) return false
       if (!response.ok) {
@@ -317,6 +320,7 @@ export function createLivePeer({ audio, background = false, onEvent, onOpen, onE
       const result = await response.json()
       if (closed) return false
       if (typeof result?.sdp !== 'string' || !result.sdp.trim() || result.error) return fail(unavailable)
+      if (lesson?.mode === 'news' && result.news) onNews?.(result.news)
       await peer.setRemoteDescription({ type: 'answer', sdp: result.sdp })
       return !closed
     } catch (error) {

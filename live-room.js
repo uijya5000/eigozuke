@@ -1,3 +1,4 @@
+import { lessonName, renderNews } from './live-lessons.js'
 import { createLivePeer } from './live-peer.js'
 import { createDialogue } from './live-dialogue.js'
 import { beginLiveMedia } from './live-media.js'
@@ -15,7 +16,7 @@ const states = {
 }
 const activeLimit = 600000
 
-export function openLiveRoom({ goal, delay, password, notes, background, progress }, onCorrect, onFinish) {
+export function openLiveRoom({ goal, delay, password, notes, lesson, background, progress }, onCorrect, onFinish) {
   let state = 'connecting', closed = false, blocked = false, interrupted = false, until = 0
   let stateSince = Date.now(), lastTick = stateSince, connected = false, summary = '', idleSince, reminders = 0
   let elapsed = progress?.elapsed ?? 0, count = progress?.count ?? 0, muted = progress?.muted ?? false
@@ -27,6 +28,10 @@ export function openLiveRoom({ goal, delay, password, notes, background, progres
   })
   const peer = createLivePeer({
     background, audio: $('liveAudio'),
+    onNews(news) {
+      renderNews($('liveArticles'), news)
+      $('sessionNews').hidden = false
+    },
     onOpen() {
       connected = true
       say('liveBackgroundState', background ? 'バックグラウンド通話を許可中' : '画面を離れると終了します')
@@ -204,12 +209,17 @@ export function openLiveRoom({ goal, delay, password, notes, background, progres
   }
   $('liveRestoreMic').disabled = false
   $('livePlay').hidden = $('liveTip').hidden = $('userCaption').hidden = true
+  say('lessonTitle', lessonName(lesson))
+  $('sessionNews').hidden = true
+  $('sessionNews').open = false
+  $('liveArticles').replaceChildren()
   say('liveBackgroundState', '接続が完了するまでこの画面でお待ちください')
   say('liveTime', time(Math.floor(elapsed / 1000)))
-  say('aiLine', prompt || '接続するとAIから質問します。イヤホンの音量をご確認ください。')
+  say('aiLine', prompt || (lesson.mode === 'news' ? 'ニュースを確認しています。AIが見出しを英語で紹介し、あなたの意見を聞きます。' :
+    '接続するとAIから質問します。イヤホンの音量をご確認ください。'))
   updateCount(count)
   display()
-  void peer.connect({ password, notes })
+  void peer.connect({ password, notes, lesson })
   return {
     close, recover,
     // A browser history snapshot cannot keep WebRTC running. Close the media

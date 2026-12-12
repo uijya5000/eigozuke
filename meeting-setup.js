@@ -1,3 +1,4 @@
+import { createLessons } from './live-lessons.js'
 import { initMemoVoice } from './memo-voice.js'
 import { canListen } from './meeting-voice.js'
 
@@ -53,9 +54,14 @@ export function createSetup(onChange) {
   const standardConsent = $('aiConsentText').textContent
   const standardNote = $('firstNote').textContent
 
+  const lessons = createLessons(() => {
+    memo.stop()
+    updateNotes()
+    describeAudio()
+  })
   function updateNotes() {
     const filled = Boolean($('minutes').value.trim())
-    $('memoFields').hidden = live && !$('liveNotes').open
+    $('memoFields').hidden = live && (lessons.mode() !== 'meeting' || !$('liveNotes').open)
     if ($('memoFields').hidden) memo.stop()
     $('useNotesOption').hidden = !live || !filled || $('memoFields').hidden
     if ($('useNotesOption').hidden) $('useLiveNotes').checked = false
@@ -74,7 +80,8 @@ export function createSetup(onChange) {
       '画面を離れてもマイクとAPIの利用が続きます。iOSの制限で中断する場合があります。' :
       'ホーム画面への移動や画面ロックで通話を終了します。')
     const when = background ? 'ロック中や他のアプリの使用中も含め、' : ''
-    message('aiConsentText', live ? when + '通話音声と選択したメモをOpenAIに送り、文字起こしと採点を行うことに同意します。' : standardConsent)
+    const material = { daily: '場面', meeting: '選択した議事録', topic: 'テーマ', news: 'テーマとニュースの見出し' }[lessons.mode()]
+    message('aiConsentText', live ? when + '通話音声、' + material + '、役割をOpenAIに送り、文字起こしと採点を行うことに同意します。' : standardConsent)
   }
   $('liveBackground').onchange = () => {
     $('allowAI').checked = false
@@ -86,13 +93,13 @@ export function createSetup(onChange) {
     live = value
     $('coach').classList.toggle('live-mode', live)
     $('coach').setAttribute('aria-label', live ? 'AI英会話' : '会議英語の定期出題')
-    for (const id of ['liveIntro','liveGuide','liveIntervalLabel','liveLimit','liveNotes','liveCover','liveBackgroundOption']) $(id).hidden = !live
+    for (const id of ['liveIntro','liveGuide','liveIntervalLabel','liveLimit','liveCover','liveBackgroundOption']) $(id).hidden = !live
     for (const id of ['regularIntro','sceneGuide','normalIntervalLabel','voiceNote','meetingCover']) $(id).hidden = live
     $('autoOption').hidden = live || !canListen()
     $('startSession').querySelector('span').textContent = live ? 'AIと会話を始める' : '定期出題を始める'
     $('startSession').querySelector('use').setAttribute('href', live ? '#microphone' : '#play')
     describeAudio()
-    message('firstNote', live ? '開始後にマイクの使用を許可してください。' : standardNote)
+    if (!live) message('firstNote', standardNote)
     select(live)
   }
 
@@ -101,7 +108,9 @@ export function createSetup(onChange) {
     $('memoConsent').checked = $('allowAI').checked = false
     $('pass').value = ''
     $('memoDetails').open = false
-    $('liveNotes').open = $('useLiveNotes').checked = false
+    $('useLiveNotes').checked = false
+    lessons.reset()
+    lessons.show(live)
     updateNotes()
   }
 
@@ -138,7 +147,7 @@ export function createSetup(onChange) {
       $('aiAuth').hidden = !ready
       $('aiStatus').classList.toggle('ready', ready)
       $('startSession').disabled = !ready
-      message('aiStatus', ready ? (live ? 'サーバー設定済み。開始時に接続します。' : 'AIが問題を作り、回答の意味を採点します。') :
+      message('aiStatus', ready ? (live ? '接続の準備ができました。' : 'AIが問題を作り、回答の意味を採点します。') :
         'AIは未設定です。Vercelで OPENAI_API_KEY と EIGOZUKE_PASSWORD を設定し、再デプロイしてください。「収録済みの会議」はすぐに使えます。')
     } catch {
       if (controller === probe && useAI) message('aiStatus', live ? '設定を確認できません。通信状況を確認してページを再読み込みしてください。' : 'AIに接続できません。「AIで作問」を押すと再確認できます。収録済みの会議も使えます。')
@@ -162,8 +171,10 @@ export function createSetup(onChange) {
     const interval = $('interval').value, goal = $('goal').value
     try { localStorage.setItem(preferenceKey, JSON.stringify({ interval, goal })) } catch {}
     if (live) {
-      const notes = $('liveNotes').open && $('useLiveNotes').checked ? $('minutes').value.trim() : ''
-      return { live, background: $('liveBackground').checked, goal: Number(goal), delay: Number($('liveInterval').value) * 1000, notes, password: $('pass').value }
+      const lesson = lessons.read()
+      if (!lesson) return
+      const notes = lesson.mode === 'meeting' ? $('minutes').value.trim() : ''
+      return { live, lesson, background: $('liveBackground').checked, goal: Number(goal), delay: Number($('liveInterval').value) * 1000, notes, password: $('pass').value }
     }
     return { ai: useAI, goal: Number(goal), delay: Number(interval) * 1000, auto: canListen() && $('autoMic').checked }
   }

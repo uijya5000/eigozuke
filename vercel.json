@@ -31,5 +31,11 @@
       ]
     }
   ],
-  "framework": null
+  "framework": null,
+  "crons": [
+    {
+      "path": "/api/news",
+      "schedule": "0 21 * * *"
+    }
+  ]
 }

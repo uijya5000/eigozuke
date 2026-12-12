@@ -1,13 +1,14 @@
 import { authorized, readJSON } from './coach.mjs'
+import { bulletin, parseTopics } from '../daily-news.mjs'
 import { lessonInstructions, lessonTools } from '../live-lesson.mjs'
 
 // The app negotiates the WebRTC connection here. Audio flows directly between
 // the browser and OpenAI. No API key or temporary bearer token goes to the page.
-function offer(sdp, notes) {
+function offer(sdp, notes, lesson) {
   const session = {
     type: 'realtime',
     model: process.env.OPENAI_REALTIME_MODEL?.trim() || 'gpt-realtime-2.1',
-    instructions: lessonInstructions(notes),
+    instructions: lessonInstructions(notes, lesson),
     tools: lessonTools,
     tool_choice: 'required',
     output_modalities: ['audio'],
@@ -31,6 +32,33 @@ function offer(sdp, notes) {
   form.append('sdp', new Blob([sdp], { type: 'application/sdp' }), '')
   form.append('session', new Blob([JSON.stringify(session)], { type: 'application/json' }), '')
   return form
+}
+
+// Old installed clients send only sdp and notes. New modes are explicit and
+// cannot supply headlines, tools, or any other Realtime session instructions.
+function selectLesson(raw, notes) {
+  if (raw === undefined) return { mode: 'meeting', level: 'standard' }
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return
+  const { mode, level = 'standard' } = raw
+  if (!['daily', 'meeting', 'topic', 'news'].includes(mode) ||
+      !['easy', 'standard', 'advanced'].includes(level)) return
+  if ((mode === 'meeting') !== Boolean(notes)) return
+  const lesson = { mode, level }
+  for (const field of ['learnerRole', 'aiRole', 'topic']) {
+    const value = raw[field]
+    if (value == null) continue
+    if (typeof value !== 'string' || /[\u0000-\u001f]/.test(value) ||
+        [...value].length > (field === 'topic' ? 120 : 60)) return
+    if (value.trim()) lesson[field] = value.trim()
+  }
+  if (mode === 'topic' && !lesson.topic) return
+  if (mode === 'meeting' || mode === 'news') delete lesson.topic
+  if (mode === 'news') {
+    const topics = parseTopics(raw.topics)
+    if (!topics) return
+    lesson.topics = topics
+  }
+  return lesson
 }
 
 function audioSDP(sdp) {
@@ -75,20 +103,31 @@ export default async function realtime(req, res) {
   if (!audioSDP(sdp)) return fail(400, 'SDP', '音声の接続情報が無効です。再接続してください。')
   if (typeof notes !== 'string' || [...notes].length > 6000) return fail(400, 'REQUEST', 'メモは6000文字以内で入力してください。')
 
+  const lesson = selectLesson(body.lesson, notes.trim())
+  if (!lesson) return fail(400, 'LESSON', '選択した会話のテーマや設定を確認してください。')
+  let news
+  if (lesson.mode === 'news') {
+    news = await bulletin(lesson.topics)
+    if (news.code === 'NEWS_EMPTY') return fail(422, news.code, '直近7日間に該当する見出しがありません。')
+    if (news.code) return fail(502, news.code, 'ニュースを取得できませんでした。')
+    lesson.topic = [...new Set(news.articles.map(item => item.topic))].join(' / ')
+    lesson.articles = news.articles
+  }
+
   const signal = AbortSignal.timeout(25000)
   const timeout = () => fail(504, 'TIMEOUT', '音声対話の接続がタイムアウトしました。再接続してください。')
   try {
     const response = await fetch('https://api.openai.com/v1/realtime/calls', {
       method: 'POST',
       headers: { Authorization: 'Bearer ' + key, Accept: 'application/sdp' },
-      body: offer(sdp, notes.trim()),
+      body: offer(sdp, notes.trim(), lesson),
       redirect: 'error',
       signal
     })
     if (response.ok) {
       const answer = await response.text()
       if (!audioSDP(answer)) return fail(502, 'SDP', '音声の接続情報を受け取れませんでした。再接続してください。')
-      return send(200, { sdp: answer })
+      return send(200, { sdp: answer, news })
     }
 
     // Use known provider codes only. Messages can include notes or secrets.

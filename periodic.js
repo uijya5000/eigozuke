@@ -120,6 +120,8 @@ export function initCoach({ toast, onCorrect }) {
     release()
     session = null
     setup.resetAccess()
+    $('sessionNews').hidden = true
+    $('liveArticles').replaceChildren()
     $('autoMic').checked = false
     $('lastReply').hidden = false
     $('coach').classList.remove('on-call')
@@ -328,6 +330,8 @@ export function initCoach({ toast, onCorrect }) {
     const billing = code === 'BILLING'
     const wrongPassword = code === 'PASSWORD'
     const titles = {
+      NEWS_EMPTY: 'このテーマのニュースが見つかりません',
+      NEWS_UNAVAILABLE: 'ニュースを取得できませんでした',
       PASSWORD: 'パスワードが一致しません',
       BILLING: 'APIの利用枠を確認してください',
       API_KEY: 'OpenAIの認証に失敗しました',
