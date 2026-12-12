@@ -25,7 +25,7 @@ englishは一例です。意味が通じれば別の表現、省略、些細な�
 correctは真偽値、feedbackは良い点または具体的な改善点を伝える日本語の短い一文、replyは実際の回答に対する会議相手の英語の返事です。
 意図が読み取れない場合はreplyで聞き返してください。`
 
-function authorized(header, password) {
+export function authorized(header, password) {
   const match = /^Bearer ([^\s]+)$/i.exec(header ?? '')
   if (!match) return false
   const hash = value => createHash('sha256').update(value).digest()
@@ -36,7 +36,7 @@ function authorized(header, password) {
   }
 }
 
-async function readJSON(req) {
+export async function readJSON(req) {
   if (Number(req.headers['content-length']) > MAX_BYTES) throw new RangeError()
   // Vercel may have parsed the request already. The local server provides a stream.
   let body = req.body

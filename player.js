@@ -302,7 +302,7 @@ function resetPractice() {
   $('en').textContent = ''
   $('en').classList.remove('waiting')
 }
-let inMeeting = false
+let inMeeting = false, activeMode = 'listen'
 const coach = initCoach({
   toast, onCorrect() {
     const stats = statistics()
@@ -313,15 +313,19 @@ const coach = initCoach({
 })
 function changeMode(mode) {
   const speak = mode === 'speak'
-  const meeting = mode === 'meeting'
-  if (training === speak && meeting === inMeeting) return
+  const live = mode === 'live'
+  const meeting = mode === 'meeting' || live
+  if (mode === activeMode) return
+  activeMode = mode
   if (inMeeting) coach.stop()
   inMeeting = meeting
   $('standardPlayer').hidden = $('standardQueue').hidden = meeting
   $('coach').hidden = $('scenePanel').hidden = !meeting
-  press($('meeting'), meeting)
+  press($('meeting'), mode === 'meeting')
+  press($('liveSource'), live)
+  if (meeting) coach.selectLive(live)
   const url = new URL(location.href)
-  if (meeting) url.searchParams.set('mode', 'meeting')
+  if (meeting) url.searchParams.set('mode', mode)
   else url.searchParams.delete('mode')
   history.replaceState(null, '', url)
   settle()
@@ -364,6 +368,7 @@ function review(text, latency) {
 $('listen').onclick = () => changeMode('listen')
 $('speak').onclick = () => changeMode('speak')
 $('meeting').onclick = () => changeMode('meeting')
+$('liveSource').onclick = () => changeMode('live')
 $('promptAudio').onclick = () => clip(false)
 $('example').onclick = () => clip(true)
 $('retry').onclick = resetPractice
@@ -418,4 +423,5 @@ settings()
 updateTrack()
 if (audio.readyState >= 1) seek(position)
 
-if (new URL(location.href).searchParams.get('mode') === 'meeting') changeMode('meeting')
+const initialMode = new URL(location.href).searchParams.get('mode')
+if (initialMode === 'meeting' || initialMode === 'live') changeMode(initialMode)

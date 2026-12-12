@@ -8,7 +8,7 @@ const endpoint = new URL('./api/coach', import.meta.url)
 const message = (id, text) => { $(id).textContent = text }
 
 export function createSetup(onChange) {
-  let useAI = false, ready = false, probe
+  let useAI = false, ready = false, live = false, probe
   const memo = initMemoVoice({
     textarea: $('minutes'), button: $('memoRecord'), status: $('recordStatus'),
     consent: $('memoConsent'), language: $('memoLanguage')
@@ -48,11 +48,45 @@ export function createSetup(onChange) {
     } catch { message('memoStatus', 'ブラウザ内のメモを消去できませんでした。') }
   }
 
+  const standardConsent = $('aiConsentText').textContent
+  const standardNote = $('firstNote').textContent
+
+  function updateNotes() {
+    const filled = Boolean($('minutes').value.trim())
+    $('memoFields').hidden = live && !$('liveNotes').open
+    if ($('memoFields').hidden) memo.stop()
+    $('useNotesOption').hidden = !live || !filled || $('memoFields').hidden
+    if ($('useNotesOption').hidden) $('useLiveNotes').checked = false
+    message('liveNoteFlag', live && filled ? 'メモあり' : '')
+  }
+  $('liveNotes').ontoggle = updateNotes
+  $('minutes').addEventListener('input', () => {
+    $('useLiveNotes').checked = false
+    updateNotes()
+  })
+  $('clearMemo').addEventListener('click', updateNotes)
+
+  function selectLive(value) {
+    live = value
+    $('coach').classList.toggle('live-mode', live)
+    $('coach').setAttribute('aria-label', live ? 'AI英会話' : '会議英語の定期出題')
+    for (const id of ['liveIntro','liveGuide','liveIntervalLabel','liveLimit','liveNotes','liveCover']) $(id).hidden = !live
+    for (const id of ['regularIntro','sceneGuide','normalIntervalLabel','voiceNote','meetingCover']) $(id).hidden = live
+    $('autoOption').hidden = live || !canListen()
+    $('startSession').querySelector('span').textContent = live ? 'AIと会話を始める' : '定期出題を始める'
+    $('startSession').querySelector('use').setAttribute('href', live ? '#microphone' : '#play')
+    message('aiConsentText', live ? '通話中の音声と選択したメモをOpenAIに送り、文字起こしと採点を行うことに同意します。' : standardConsent)
+    message('firstNote', live ? '開始後にマイクの使用を許可してください。' : standardNote)
+    select(live)
+  }
+
   function resetAccess() {
     memo.stop()
     $('memoConsent').checked = $('allowAI').checked = false
     $('pass').value = ''
     $('memoDetails').open = false
+    $('liveNotes').open = $('useLiveNotes').checked = false
+    updateNotes()
   }
 
   async function select(ai) {
@@ -63,30 +97,35 @@ export function createSetup(onChange) {
     $('aiSetup').hidden = !ai
     $('localNote').hidden = ai
     $('aiAuth').hidden = true
+    $('aiStatus').classList.remove('ready')
     $('localSource').setAttribute('aria-pressed', !ai)
     $('aiSource').setAttribute('aria-pressed', ai)
     message('setupError', '')
     $('startSession').disabled = ai
     onChange(ai)
     if (!ai) return
+    if (live && (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia || !window.RTCPeerConnection)) {
+      return message('aiStatus', 'この環境では音声通話を利用できません。SafariでHTTPSのページを開いてください。')
+    }
     if (location.hostname.endsWith('.github.io')) {
-      return message('aiStatus', 'AIで作問するには、Vercel版の eigozuke.vercel.app を開いてください。')
+      return message('aiStatus', 'AIを使うには、Vercel版の eigozuke.vercel.app を開いてください。')
     }
     message('aiStatus', 'AIの設定を確認しています…')
     const controller = probe = new AbortController()
     const timeout = setTimeout(() => controller.abort(), 10000)
     try {
-      const res = await fetch(endpoint, { cache: 'no-store', redirect: 'error', signal: controller.signal })
+      const res = await fetch(live ? new URL('./api/realtime', import.meta.url) : endpoint, { cache: 'no-store', redirect: 'error', signal: controller.signal })
       if (!res.ok) throw new Error()
       const data = await res.json()
       if (controller !== probe || !useAI) return
       ready = data.configured === true
       $('aiAuth').hidden = !ready
+      $('aiStatus').classList.toggle('ready', ready)
       $('startSession').disabled = !ready
-      message('aiStatus', ready ? 'AIが問題を作り、回答の意味を採点します。' :
+      message('aiStatus', ready ? (live ? 'サーバー設定済み。開始時に接続します。' : 'AIが問題を作り、回答の意味を採点します。') :
         'AIは未設定です。Vercelで OPENAI_API_KEY と EIGOZUKE_PASSWORD を設定し、再デプロイしてください。「収録済みの会議」はすぐに使えます。')
     } catch {
-      if (controller === probe && useAI) message('aiStatus', 'AIに接続できません。「AIで作問」を押すと再確認できます。収録済みの会議も使えます。')
+      if (controller === probe && useAI) message('aiStatus', live ? '設定を確認できません。通信状況を確認してページを再読み込みしてください。' : 'AIに接続できません。「AIで作問」を押すと再確認できます。収録済みの会議も使えます。')
     } finally { clearTimeout(timeout) }
   }
   $('aiSource').onclick = () => select(true)
@@ -106,9 +145,13 @@ export function createSetup(onChange) {
     }
     const interval = $('interval').value, goal = $('goal').value
     try { localStorage.setItem(preferenceKey, JSON.stringify({ interval, goal })) } catch {}
+    if (live) {
+      const notes = $('liveNotes').open && $('useLiveNotes').checked ? $('minutes').value.trim() : ''
+      return { live, goal: Number(goal), delay: Number($('liveInterval').value) * 1000, notes, password: $('pass').value }
+    }
     return { ai: useAI, goal: Number(goal), delay: Number(interval) * 1000, auto: canListen() && $('autoMic').checked }
   }
-  return { read, resetAccess, stopMemo: memo.stop, isAI: () => useAI }
+  return { read, selectLive, resetAccess, stopMemo: memo.stop, isAI: () => useAI }
 }
 
 export async function requestCoach(body, controller) {

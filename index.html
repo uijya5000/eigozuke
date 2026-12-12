@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>えいご漬け｜聞き流し・反射練習・定期出題</title>
+<title>えいご漬け｜聞き流し・反射練習・定期出題・AI英会話</title>
 <meta name="description" content="日本語のあとに3秒考えて、お手本の英語を2回。通勤や散歩の途中でできる、仕事と日常の10フレーズ。">
 <meta name="theme-color" content="#f5f6fb">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -12,6 +12,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="stylesheet" href="style.css">
 <link rel="stylesheet" href="periodic.css">
+<link rel="stylesheet" href="live.css">
 <script type="module" src="player.js"></script>
 </head>
 <body>
@@ -38,6 +39,7 @@
    <button id="listen" aria-pressed="true"><svg class="i"><use href="#headset"/></svg>聞き流し</button>
    <button id="speak" aria-pressed="false"><svg class="i"><use href="#microphone"/></svg><span class="wide">反射トレーニング</span><span class="short">反射練習</span></button>
    <button id="meeting" aria-pressed="false"><svg class="i"><use href="#clock"/></svg>定期出題</button>
+   <button id="liveSource" aria-pressed="false"><svg class="i"><use href="#wave"/></svg>AI英会話</button>
   </nav>
   <div class="tools">
    <button id="stats" aria-label="今日の学習記録"><svg class="i"><use href="#clock"/></svg>今日 <b id="daily">0:00</b></button>
@@ -104,16 +106,25 @@
   <p id="empty" hidden>フレーズのハートを押すと、ここに表示されます。</p>
  </section>
  <article class="panel coach" id="coach" aria-label="会議英語の定期出題" hidden>
- <div class="cover"><img src="meeting.svg" width="1000" height="300" alt="オンライン会議中のデスク"></div>
+ <div id="meetingCover" class="cover"><img src="meeting.svg" width="1000" height="300" alt="オンライン会議中のデスク"></div>
+ <div id="liveCover" class="cover" hidden><img src="live.svg" width="1000" height="300" alt=""></div>
  <div class="coach-body">
   <div id="sessionSetup">
+   <div id="liveIntro" hidden>
+    <h2>AIと英語でミーティング</h2>
+    <p class="note">最初にAIが話しかけます。会話の途中でも「もう少しゆっくり」と日本語で頼めます。</p>
+   </div>
+   <div id="regularIntro">
    <h2>会議の英語を、少しずつ</h2>
    <p class="note">画面を開いている間、目標に届くまで声で出題します。</p>
    <div class="sources" role="group" aria-label="問題の種類">
     <button id="localSource" aria-pressed="true">収録済みの会議</button>
     <button id="aiSource" aria-pressed="false">AIで作問</button>
    </div>
+   </div>
    <section id="aiSetup" hidden>
+    <details id="liveNotes" hidden><summary>会議メモを使う <span class="optional">任意</span><span id="liveNoteFlag"></span></summary></details>
+    <div id="memoFields">
     <label for="minutes">会議メモ・議事録 <span class="optional">任意</span></label>
     <textarea id="minutes" rows="4" maxlength="6000" placeholder="議事録を貼り付けるか、下の音声メモを使えます。空欄なら一般的な会議を題材にします。" autocomplete="off" spellcheck="false"></textarea>
     <div class="memo-controls"><button id="saveMemo">この端末に保存</button><button id="clearMemo">メモを消去</button></div>
@@ -128,25 +139,46 @@
      </div>
      <p id="recordStatus" class="note" role="status"></p>
     </details>
+    </div>
     <p class="note" id="aiStatus" role="status"></p>
     <div id="aiAuth" hidden>
      <label for="pass">練習用パスワード</label>
      <input type="password" id="pass" autocomplete="off" placeholder="APIキーは入力しないでください">
-     <label class="check"><input type="checkbox" id="allowAI"><span>メモと回答文を作問・採点のためにOpenAIへ送ることに同意します。</span></label>
+     <label id="useNotesOption" class="check" hidden><input type="checkbox" id="useLiveNotes"><span>表示した会議メモをこの会話に使う</span></label>
+     <label class="check"><input type="checkbox" id="allowAI"><span id="aiConsentText">メモと回答文を作問・採点のためにOpenAIへ送ることに同意します。</span></label>
     </div>
     <p class="note">共有の許可がある内容だけを使い、氏名や機密情報は除いてください。AIの利用にはAPI料金がかかります。</p>
    </section>
    <p class="note" id="localNote">登録済みのお手本や言い換えに一致すると正解です。</p>
    <div class="targets">
-    <label>出題間隔<select id="interval"><option value="10">10秒</option><option value="30">30秒</option><option value="60" selected>1分</option><option value="180">3分</option><option value="300">5分</option><option value="600">10分</option><option value="900">15分</option><option value="1800">30分</option></select></label>
+    <label id="liveIntervalLabel" hidden>正解後の間隔<select id="liveInterval"><option value="0">すぐに次へ</option><option value="10">10秒</option><option value="30">30秒</option><option value="60">1分</option><option value="180">3分</option></select></label>
+    <label id="normalIntervalLabel">出題間隔<select id="interval"><option value="10">10秒</option><option value="30">30秒</option><option value="60" selected>1分</option><option value="180">3分</option><option value="300">5分</option><option value="600">10分</option><option value="900">15分</option><option value="1800">30分</option></select></label>
     <label>目標の正解数<select id="goal"><option value="1">1問</option><option value="3" selected>3問</option><option value="5">5問</option><option value="10">10問</option></select></label>
    </div>
    <label class="check" id="autoOption"><input type="checkbox" id="autoMic"><span>問題のあとに自動でマイクをオン</span></label>
    <p class="note" id="voiceNote">回答ごとに最長9秒間、音声を認識します。音声がブラウザの提供元へ送信される場合があります。</p>
+   <p class="note" id="liveLimit" hidden>会話は最長10分。待ち時間は自動でミュートし、時間に含めません。画面を離れると終了します。</p>
    <p id="setupError" role="alert"></p>
    <button class="primary" id="startSession"><svg class="i"><use href="#play"/></svg><span>定期出題を始める</span></button>
-   <p class="note">1問目はすぐに流れます。先に音楽を止めてください。</p>
+   <p id="firstNote" class="note">1問目はすぐに流れます。先に音楽を止めてください。</p>
   </div>
+  <section id="liveRoom" hidden aria-label="音声通話">
+   <div class="session-bar"><b>正解 <span id="liveCount"></span></b><span id="liveTime">0:00</span><button id="liveStop"><span></span>終了</button></div>
+   <progress id="liveProgress" value="0" max="3" aria-label="会話の正解数"></progress>
+   <div class="live-indicator" role="status">
+    <div class="live-wave" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+    <strong id="liveStatus"></strong>
+   </div>
+   <button class="primary" id="livePlay" hidden>タップして音声を再生</button>
+   <div class="live-lines">
+    <div><b>AI</b><p id="aiLine" dir="auto"></p></div>
+    <div id="userCaption" hidden><b>あなた</b><p id="userLine" dir="auto"></p></div>
+   </div>
+   <div id="liveTip" role="status" hidden><b id="liveVerdict"></b> <span id="liveFeedback"></span><p id="liveExample" lang="en"></p></div>
+   <button id="liveMute" aria-pressed="false"><svg class="i"><use href="#microphone"/></svg><span>マイクをミュート</span></button>
+   <button class="primary" id="liveNext" hidden>すぐに次の質問へ</button>
+   <p class="note" id="liveHelp">「止めて」または「Stop」で終了できます。音声が届かないときは「終了」を押してください。</p>
+  </section>
   <div id="sessionLive" hidden>
    <div class="session-bar">
     <b>正解 <span id="progressCount"></span></b>
@@ -191,9 +223,21 @@
   </div>
   <p class="note" id="audioStatus" role="status"></p>
  </div>
+ <audio id="liveAudio" autoplay playsinline></audio>
  <audio id="questionAudio" playsinline preload="none"></audio>
 </article>
 <aside class="panel" id="scenePanel" hidden>
+ <section id="liveGuide" hidden>
+  <h2><svg class="i"><use href="#wave"/></svg>会話のイメージ</h2>
+  <p>金曜までに資料を送ると伝えてみましょう。</p>
+  <div class="sample-ai"><b>AI</b><p lang="en">When can you send me the slides?</p></div>
+  <div class="sample-user"><b>あなた</b><p lang="en">I can send them by Friday.</p></div>
+  <div class="sample-ai"><b>AI</b><p lang="en">Great, thanks. Could you include the latest numbers?</p></div>
+  <h3>声でできること</h3>
+  <p>「ヒントをください」<br>“Could you say that again?”<br>「もう少しゆっくり」</p>
+  <p>聞き返しは採点に含めません。イヤホンを使うと、AIの声がマイクに入りにくくなります。</p>
+ </section>
+ <div id="sceneGuide">
  <div class="queue-head"><h2><svg class="i"><use href="#list"/></svg><span id="sceneHeading">会議のシーン</span></h2></div>
  <ol id="sceneList"></ol>
  <div id="usage">
@@ -201,6 +245,7 @@
   <p>イヤホンをつなぎ、自動マイクをオンにして開始します。マイクが開かない場合は「英語で答える」を押して許可してください。</p>
   <p>答えが出なければ、同じ問題がまた流れます。正解すると次の問題へ進み、目標を達成すると終了します。</p>
   <p>音声メモは自分で開始したときだけ文字にします。別アプリへの切り替えや画面ロックで一時停止します。</p>
+ </div>
  </div>
 </aside>
 
@@ -217,7 +262,7 @@
  </div>
  <div id="report" hidden>
   <p>このブラウザでの今日の記録です。</p>
-  <dl><dt>聞き流し</dt><dd id="total"></dd><dt>反射トレーニング</dt><dd id="count"></dd><dt>例文・言い換えと一致</dt><dd id="hits"></dd><dt>定期出題の正解数</dt><dd id="meetingHits"></dd><dt>平均反応時間</dt><dd id="average"></dd></dl>
+  <dl><dt>聞き流し</dt><dd id="total"></dd><dt>反射トレーニング</dt><dd id="count"></dd><dt>例文・言い換えと一致</dt><dd id="hits"></dd><dt>定期出題・AI英会話の正解数</dt><dd id="meetingHits"></dd><dt>平均反応時間</dt><dd id="average"></dd></dl>
   <p>反応時間は音声認識の開始から声を検出するまでの目安です。検出に対応した場合のみ集計します。回答は登録した表現と照合します。</p>
  </div>
 </dialog>

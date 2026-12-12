@@ -1,3 +1,4 @@
+import { openLiveRoom } from './live-room.js'
 import meetings from './meetings.js'
 import { meetingMatches } from './meeting-match.js'
 import { listen, stopRequested } from './meeting-voice.js'
@@ -27,7 +28,7 @@ function scenes(list, active = -1, completed = 0) {
 export function initCoach({ toast, onCorrect }) {
   const playback = createPlayback($('questionAudio'), $('audioStatus'))
   const setup = createSetup(ai => scenes(ai ? [] : localList()))
-  let session, timer, cancelMic, request, wakeLock
+  let session, timer, cancelMic, request, wakeLock, liveRoom
   let next = 0
   try { next = meetings.findIndex(m => m.id === localStorage.getItem('eigo.nextScene')) } catch {}
   if (next < 0) next = 0
@@ -43,7 +44,7 @@ export function initCoach({ toast, onCorrect }) {
   }
 
   function view(id) {
-    for (const section of ['sessionSetup', 'sessionLive', 'sessionDone']) $(section).hidden = section !== id
+    for (const section of ['sessionSetup', 'sessionLive', 'sessionDone', 'liveRoom']) $(section).hidden = section !== id
     if (!$('coach').hidden) window.scrollTo(0, 0)
   }
 
@@ -76,6 +77,8 @@ export function initCoach({ toast, onCorrect }) {
   }
 
   function release() {
+    liveRoom?.close()
+    liveRoom = null
     clearActivity()
     request?.abort()
     request = null
@@ -89,6 +92,8 @@ export function initCoach({ toast, onCorrect }) {
     session = null
     setup.resetAccess()
     $('autoMic').checked = false
+    $('lastReply').hidden = false
+    $('coach').classList.remove('on-call')
     input().value = ''
     message()
     for (const id of ['promptLine','challenge','tip','lineReply','topic','summaryText','setupError']) say(id, '')
@@ -101,6 +106,11 @@ export function initCoach({ toast, onCorrect }) {
   function pause() {
     setup.stopMemo()
     if (!session || session.done) return playback.cancel()
+    if (liveRoom) {
+      stop()
+      say('setupError', '画面を離れたため、通話を終了しました。')
+      return
+    }
     if (session.paused) return
     if (!session.scene) {
       stop()
@@ -269,9 +279,36 @@ export function initCoach({ toast, onCorrect }) {
     replay('reply')
   }
 
+  function startLive(settings) {
+    const { goal } = settings
+    session = { live: true }
+    keepAwake(session)
+    view('liveRoom')
+    $('coach').classList.add('on-call')
+    liveRoom = openLiveRoom(settings, onCorrect, (reason, text) => {
+      if (reason === 'done') {
+        session.done = true
+        release()
+        $('coach').classList.remove('on-call')
+        $('lastReply').hidden = true
+        say('scoreTitle', goal + '問正解！')
+        say('summaryText', text)
+        view('sessionDone')
+      } else {
+        stop()
+        if (reason === 'error') {
+          say('setupError', text)
+          $('setupError').scrollIntoView({ block: 'center' })
+        } else toast('通話を終了しました')
+      }
+    })
+    setup.resetAccess()
+  }
+
   async function start() {
     const settings = setup.read()
     if (!settings || session) return
+    if (settings.live) return startLive(settings)
     session = { ...settings, count: 0, list: [] }
     keepAwake(session)
     $('paused').hidden = $('question').hidden = true
@@ -318,5 +355,5 @@ export function initCoach({ toast, onCorrect }) {
   }
   document.addEventListener('visibilitychange', () => { if (document.hidden) pause() })
   window.addEventListener('pagehide', pause)
-  return { stop, pause }
+  return { stop, pause, selectLive: setup.selectLive }
 }
