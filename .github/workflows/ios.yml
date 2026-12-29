@@ -41,15 +41,18 @@ jobs:
           phone=$(sed -nE '/platform:iOS Simulator,.*name:iPhone/ s/.*id:([[:xdigit:]-]{36}),.*/\1/p' "$RUNNER_TEMP/destinations" | head -1)
           test -n "$phone"
           echo "PHONE=$phone" >> "$GITHUB_ENV"
-      - name: Run the hosted tests
+      - name: Build the simulator app and tests while the iPhone starts
+        timeout-minutes: 8
         run: |
-          set -o pipefail
-          xcrun simctl bootstatus "$PHONE" -b
+          set -eo pipefail
+          xcrun simctl boot "$PHONE"
           xcodebuild -project Eigozuke.xcodeproj -scheme Eigozuke \
-            -destination "platform=iOS Simulator,id=$PHONE" -parallel-testing-enabled NO \
+            -destination "platform=iOS Simulator,id=$PHONE" \
             -derivedDataPath "$RUNNER_TEMP/simulator" \
-            -resultBundlePath "$RUNNER_TEMP/Eigozuke.xcresult" \
-            test | tee "$RUNNER_TEMP/tests.log"
+            build-for-testing | tee "$RUNNER_TEMP/simulator.log"
+      - name: Wait for the simulator
+        timeout-minutes: 4
+        run: xcrun simctl bootstatus "$PHONE" -b
       - name: Launch the SwiftUI app and capture the listening screen
         run: |
           set -euo pipefail
@@ -58,6 +61,16 @@ jobs:
           xcrun simctl launch --terminate-running-process "$PHONE" com.uijya5000.eigozuke -AppleLanguages '(ja)' -AppleLocale ja_JP
           sleep 4
           xcrun simctl io "$PHONE" screenshot "$RUNNER_TEMP/Listening.png"
+          xcrun simctl terminate "$PHONE" com.uijya5000.eigozuke
+      - name: Run the hosted tests
+        timeout-minutes: 7
+        run: |
+          set -eo pipefail
+          xcodebuild -project Eigozuke.xcodeproj -scheme Eigozuke \
+            -destination "platform=iOS Simulator,id=$PHONE" -parallel-testing-enabled NO \
+            -derivedDataPath "$RUNNER_TEMP/simulator" \
+            -resultBundlePath "$RUNNER_TEMP/Eigozuke.xcresult" \
+            test-without-building | tee "$RUNNER_TEMP/tests.log"
       - name: Keep the screenshot and diagnostics
         if: always()
         uses: actions/upload-artifact@v4
@@ -67,5 +80,6 @@ jobs:
           path: |
             ${{ runner.temp }}/Listening.png
             ${{ runner.temp }}/device.log
+            ${{ runner.temp }}/simulator.log
             ${{ runner.temp }}/tests.log
             ${{ runner.temp }}/Eigozuke.xcresult
