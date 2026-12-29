@@ -34,8 +34,9 @@ final class AudioEngine: NSObject, ObservableObject {
     private var preparation: Task<Void, Never>?
     private var interrupted = false
     private let session = AVAudioSession.sharedInstance()
-    private let player = AVPlayer()
+    private var player = AVPlayer()
     private var timer: Any?
+    private var playbackState: NSKeyValueObservation?
     private var observations: [NSObjectProtocol] = []
     private var seekID: UUID?
     private var status: NSKeyValueObservation?
@@ -64,12 +65,38 @@ final class AudioEngine: NSObject, ObservableObject {
         observe(AVPlayerItem.failedToPlayToEndTimeNotification) { $0.playbackFailed($1) }
         observe(AVAudioSession.interruptionNotification, object: session) { $0.interruption($1) }
         observe(AVAudioSession.routeChangeNotification, object: session) { $0.routeChanged($1) }
+        observe(AVAudioSession.mediaServicesWereResetNotification) { engine, _ in engine.resetAudioServices() }
         observe(UIApplication.didEnterBackgroundNotification) { engine, _ in engine.cancelRecording() }
+        observePlayer()
+        installRemoteCommands()
+    }
+
+    private func observePlayer() {
+        // The system extrapolates the lock-screen clock from its last timestamp.
+        // Refresh when AVPlayer actually begins or stalls, even with no UI onscreen.
+        playbackState = player.observe(\.timeControlStatus, options: [.new]) { [weak self] _, _ in
+            Task { @MainActor in
+                guard let self, !self.sampling else { return }
+                self.syncPosition()
+                self.updateNowPlaying()
+            }
+        }
         timer = player.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 10),
                                                 queue: .main) { [weak self] _ in
             Task { @MainActor in self?.syncPosition() }
         }
-        installRemoteCommands()
+    }
+
+    private func resetAudioServices() {
+        // After a media-server reset old player objects cannot be relied on.
+        // Keep the selected phrase and wait for the user to explicitly resume.
+        cancelRecording()
+        endPlayback()
+        deck = nil
+        playbackState = nil
+        if let timer { player.removeTimeObserver(timer) }
+        player = AVPlayer()
+        observePlayer()
     }
 
     deinit {
@@ -120,8 +147,9 @@ final class AudioEngine: NSObject, ObservableObject {
 
     func play() {
         guard !tracks.isEmpty, !playing, !recording, micRequest == nil else { return }
+        interrupted = false
         if duration > 0 && elapsed >= duration {
-            if index == tracks.count - 1 && repeatMode != 2 { index = 0 }
+            if repeatMode != 2 { index = (index + 1) % tracks.count }
             setPosition(0)
         }
         if !sampling, player.currentItem != nil {
@@ -227,6 +255,7 @@ final class AudioEngine: NSObject, ObservableObject {
             }
             if !sampling {
                 playing = true
+                setRemoteControlsEnabled(true)
                 setPlaybackLimit()
                 seekPlayer()
             }
@@ -245,7 +274,10 @@ final class AudioEngine: NSObject, ObservableObject {
         seekID = request
         player.seek(to: position, toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] _ in
             Task { @MainActor in
-                if self?.seekID == request { self?.seekID = nil }
+                guard let self, self.seekID == request else { return }
+                self.seekID = nil
+                self.syncPosition()
+                self.updateNowPlaying()
             }
         }
     }
@@ -290,6 +322,7 @@ final class AudioEngine: NSObject, ObservableObject {
         sampling = false
         loading = false
         interrupted = false
+        setRemoteControlsEnabled(false)
         MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
         if recorder == nil {
             try? session.setActive(false, options: .notifyOthersOnDeactivation)
@@ -300,6 +333,8 @@ final class AudioEngine: NSObject, ObservableObject {
         guard let item = note.object as? AVPlayerItem, item === player.currentItem else { return }
         if sampling { endPlayback(); return }
         guard playing else { return }
+        // A previous end boundary can fire while a headphone skip is seeking away.
+        if seekID != nil && elapsed == 0 { return }
         if repeatMode != 0 {
             if repeatMode == 1 { index = 0 }
             setPosition(0)
@@ -308,9 +343,12 @@ final class AudioEngine: NSObject, ObservableObject {
             player.playImmediately(atRate: Float(rate))
             updateNowPlaying()
         } else {
+            // A completed deck stays available for replay from the lock screen.
+            player.pause()
+            playing = false
             index = tracks.count - 1
             setPosition(deck?.cues[index].duration ?? 0)
-            endPlayback()
+            updateNowPlaying()
         }
     }
 
@@ -330,9 +368,11 @@ private extension AudioEngine {
         let center = MPRemoteCommandCenter.shared()
         func connect(_ command: MPRemoteCommand,
                      _ action: @escaping @MainActor (AudioEngine, MPRemoteCommandEvent) -> Void) {
-            command.isEnabled = true
+            command.isEnabled = false
             let target = command.addTarget { [weak self] event in
-                Task { @MainActor in
+                guard event.command.isEnabled else { return .noSuchContent }
+                // Keep successive headset events in arrival order.
+                DispatchQueue.main.async { [weak self] in
                     guard let self, self.player.currentItem != nil, !self.sampling else { return }
                     action(self, event)
                 }
@@ -352,6 +392,10 @@ private extension AudioEngine {
         }
     }
 
+    func setRemoteControlsEnabled(_ enabled: Bool) {
+        for (command, _) in commands { command.isEnabled = enabled }
+    }
+
     func updateNowPlaying() {
         guard !sampling, player.currentItem != nil, tracks.indices.contains(index) else { return }
         let track = tracks[index]
@@ -362,7 +406,9 @@ private extension AudioEngine {
             MPMediaItemPropertyArtist: "えいご漬け",
             MPMediaItemPropertyPlaybackDuration: duration,
             MPNowPlayingInfoPropertyElapsedPlaybackTime: elapsed,
-            MPNowPlayingInfoPropertyPlaybackRate: playing ? rate : 0.0,
+            MPNowPlayingInfoPropertyDefaultPlaybackRate: rate,
+            MPNowPlayingInfoPropertyPlaybackRate: playing && seekID == nil && player.timeControlStatus == .playing
+                ? Double(player.rate) : 0.0,
             MPNowPlayingInfoPropertyPlaybackQueueIndex: index,
             MPNowPlayingInfoPropertyPlaybackQueueCount: tracks.count
         ]
@@ -372,7 +418,11 @@ private extension AudioEngine {
         guard let type = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt else { return }
         switch AVAudioSession.InterruptionType(rawValue: type) {
         case .began:
-            let resume = playing
+            // A delayed suspension notification belongs to the previous session.
+            // It can arrive just after a remote play command wakes the app.
+            let reason = note.userInfo?[AVAudioSessionInterruptionReasonKey] as? UInt
+            if reason == AVAudioSession.InterruptionReason.appWasSuspended.rawValue { return }
+            let resume = playing || interrupted
             pause()
             interrupted = resume
             cancelRecording()

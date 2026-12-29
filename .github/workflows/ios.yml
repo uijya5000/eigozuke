@@ -16,20 +16,12 @@ jobs:
   verify:
     runs-on: macos-15
     timeout-minutes: 25
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Select an available iPhone simulator
-        shell: bash
-        run: |
-          set -euo pipefail
-          xcodebuild -version
-          xcodebuild -project Eigozuke.xcodeproj -scheme Eigozuke -showdestinations > "$RUNNER_TEMP/destinations"
-          cat "$RUNNER_TEMP/destinations"
-          phone=$(sed -nE '/platform:iOS Simulator,.*name:iPhone/ s/.*id:([[:xdigit:]-]{36}),.*/\1/p' "$RUNNER_TEMP/destinations" | head -1)
-          test -n "$phone"
-          echo "PHONE=$phone" >> "$GITHUB_ENV"
       - name: Build the iPhone app without signing
         run: |
           set -o pipefail
@@ -37,6 +29,18 @@ jobs:
             -configuration Release -destination 'generic/platform=iOS' \
             -derivedDataPath "$RUNNER_TEMP/iphone" CODE_SIGNING_ALLOWED=NO \
             build | tee "$RUNNER_TEMP/device.log"
+      - name: Select an available iPhone simulator
+        shell: bash
+        run: |
+          set -euo pipefail
+          xcodebuild -version
+          xcrun simctl list runtimes
+          xcrun simctl list devices available
+          xcodebuild -project Eigozuke.xcodeproj -scheme Eigozuke -showdestinations > "$RUNNER_TEMP/destinations"
+          cat "$RUNNER_TEMP/destinations"
+          phone=$(sed -nE '/platform:iOS Simulator,.*name:iPhone/ s/.*id:([[:xdigit:]-]{36}),.*/\1/p' "$RUNNER_TEMP/destinations" | head -1)
+          test -n "$phone"
+          echo "PHONE=$phone" >> "$GITHUB_ENV"
       - name: Run the hosted tests
         run: |
           set -o pipefail
