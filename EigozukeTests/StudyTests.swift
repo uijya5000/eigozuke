@@ -1,4 +1,5 @@
 import AVFoundation
+import MediaPlayer
 import XCTest
 @testable import Eigozuke
 
@@ -174,5 +175,103 @@ final class RoundTests: XCTestCase {
         set.solve(at: start.addingTimeInterval(82))
         XCTAssertTrue(set.done)
         XCTAssertNil(set.deadline)
+    }
+}
+
+final class ListeningTests: XCTestCase {
+    func testAppDeclaresBackgroundPlayback() throws {
+        let modes = try XCTUnwrap(Bundle.main.object(forInfoDictionaryKey: "UIBackgroundModes") as? [String])
+        XCTAssertTrue(modes.contains("audio"))
+    }
+
+    @MainActor
+    func testSkipSeekAndCuePositions() async throws {
+        let player = AudioEngine()
+        defer { player.stop() }
+        player.load(Deck.basic.tracks)
+        player.previous()
+        XCTAssertEqual(player.index, 9)
+        player.next()
+        XCTAssertEqual(player.index, 0)
+        let cue = try XCTUnwrap(Lessons.cues.first)
+        player.seek(to: cue.gap + 0.05)
+        XCTAssertEqual(player.stage, 1)
+        player.seek(to: cue.answer + 0.05)
+        XCTAssertEqual(player.stage, 2)
+        player.seek(to: cue.repeatStart + 0.05)
+        XCTAssertEqual(player.stage, 3)
+        player.seek(to: cue.duration + 10)
+        XCTAssertEqual(player.elapsed, cue.duration, accuracy: 0.001)
+        player.seek(to: -.infinity)
+        XCTAssertEqual(player.elapsed, cue.duration, accuracy: 0.001)
+        player.seek(to: -10)
+        XCTAssertEqual(player.elapsed, 0)
+        player.next()
+        XCTAssertEqual(player.index, 1)
+        XCTAssertEqual(player.elapsed, 0)
+        XCTAssertEqual(player.stage, 0)
+        XCTAssertFalse(player.playing)
+    }
+
+    @MainActor
+    func testPlaybackAndRemoteControlLifecycle() async throws {
+        let engine = AudioEngine()
+        let commands = MPRemoteCommandCenter.shared()
+        defer { engine.stop() }
+        engine.load(Deck.basic.tracks)
+        XCTAssertFalse(commands.playCommand.isEnabled)
+        engine.play()
+        // Let AVPlayer prepare and run instead of treating a requested rate as playback.
+        let cutoff = Date().addingTimeInterval(12)
+        while engine.elapsed < 0.2 && engine.errorMessage == nil && Date() < cutoff {
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        XCTAssertNil(engine.errorMessage)
+        XCTAssertTrue(engine.playing)
+        XCTAssertGreaterThan(engine.elapsed, 0)
+        XCTAssertEqual(AVAudioSession.sharedInstance().category, .playback)
+        XCTAssertTrue(commands.pauseCommand.isEnabled)
+        XCTAssertTrue(commands.nextTrackCommand.isEnabled)
+        XCTAssertTrue(commands.previousTrackCommand.isEnabled)
+        XCTAssertTrue(commands.changePlaybackPositionCommand.isEnabled)
+
+        engine.pause()
+        XCTAssertFalse(engine.playing)
+        XCTAssertTrue(commands.playCommand.isEnabled)
+        let card = try XCTUnwrap(MPNowPlayingInfoCenter.default().nowPlayingInfo)
+        XCTAssertEqual(card[MPMediaItemPropertyTitle] as? String, Lessons.basics[0].japanese)
+        XCTAssertEqual(card[MPNowPlayingInfoPropertyPlaybackRate] as? Double, 0)
+        XCTAssertEqual(card[MPNowPlayingInfoPropertyPlaybackQueueCount] as? Int, Lessons.basics.count)
+        engine.next()
+        XCTAssertEqual(engine.index, 1)
+        let next = MPNowPlayingInfoCenter.default().nowPlayingInfo
+        XCTAssertEqual(next?[MPMediaItemPropertyTitle] as? String, Lessons.basics[1].japanese)
+        XCTAssertFalse(engine.playing)
+        engine.previous()
+        XCTAssertEqual(engine.index, 0)
+        engine.seek(to: 2.5)
+        XCTAssertEqual(engine.stage, 1)
+        engine.toggle()
+        XCTAssertTrue(engine.playing)
+        engine.stop()
+        XCTAssertFalse(engine.playing)
+        XCTAssertFalse(commands.playCommand.isEnabled)
+        XCTAssertFalse(commands.nextTrackCommand.isEnabled)
+    }
+
+    @MainActor
+    func testLockedPlaybackUsesOneLocalAssetWithNoNetwork() async throws {
+        let library = AudioLibrary()
+        library.speech = { _ in
+            XCTFail("The bundled lesson must not request generated speech.")
+            throw AudioFailure.missingSpeech
+        }
+        let deck = try await library.deck(for: Deck.basic.tracks)
+        let file = try XCTUnwrap((deck.asset as? AVURLAsset)?.url)
+        XCTAssertTrue(file.isFileURL)
+        XCTAssertEqual(deck.cues, Lessons.cues)
+        let last = try XCTUnwrap(deck.cues.last)
+        let duration = try await deck.asset.load(.duration)
+        XCTAssertEqual(duration.seconds, last.end, accuracy: 0.05)
     }
 }

@@ -2,7 +2,22 @@
 
 SwiftUIで作ったiOS 17以降向けの英語学習アプリです。[Web版の b4cb860](https://github.com/uijya5000/eigozuke/tree/b4cb860edfd6cabf50552ea6bfd07362d78b5a20) から基本10フレーズ、会議6場面、19本の音声、アイコンと3枚のイラストを引き継いでいます。Web版とアプリの学習履歴はそれぞれの端末に保存され、同期しません。
 
-## まず使ってみる
+## 手元にMacがない場合
+
+[GitHub Actionsの実行履歴](https://github.com/uijya5000/eigozuke/actions?query=branch%3Aios) から最新の成功した実行を開き、Artifactsにある `Eigozuke-iOS` をダウンロードすると、シミュレータの画面とビルドログを確認できます。GitHubへのログインが必要です。成果物の保持期間は7日です。
+
+`ios` ブランチに変更を送ると、GitHubのmacOS環境で実機向けの未署名ビルドとiPhoneシミュレータの自動テストを実行します。この処理には証明書やAppleの秘密鍵は不要です。Appleへのアップロードは行いません。
+
+### 実機のロック画面で使うには
+
+ブラウザで動くプレビューからiOSアプリをインストールすることはできません。手元にMacがない場合、実機でのテストには次の方法があります。
+
+1. 開発者が [Apple Developer](https://developer.apple.com/account/) でチームの有効なメンバーシップとApp Store Connectの権限を確認します。
+2. 開発者がアプリのBundle IDとApp Store Connectのアプリを登録します。クラウド上のXcodeで署名して、TestFlight用ビルドをアップロードします。認証情報や証明書はリポジトリやチャットに記載せず、保護されたシークレット管理機能で扱います。
+3. ビルドの処理とテスター登録が完了したら、テスターはiPhoneで [TestFlight](https://apps.apple.com/jp/app/testflight/id899247664) の招待を開き、インストールします。テスター自身の有料登録は不要です。
+4. 「聞き流し」で再生を開始し、画面をロックして次のフレーズが流れるか、再生・停止と前後の移動ができるかを確認します。ロック画面の表示やBluetoothイヤホンの挙動は実機での確認が必要です。
+
+## 手元のXcodeで起動する
 
 1. MacのXcode 16以降で `Eigozuke.xcodeproj` を開きます。アプリのスキームは `Eigozuke` です。
 2. iPhoneシミュレータを選び、⌘Rで起動します。追加のSwiftパッケージやAI接続の設定は不要です。
