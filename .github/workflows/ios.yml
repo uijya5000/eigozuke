@@ -1,0 +1,67 @@
+name: iOS build and tests
+
+on:
+  push:
+    branches: [ios]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    runs-on: macos-15
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Select an available iPhone simulator
+        shell: bash
+        run: |
+          set -euo pipefail
+          xcodebuild -version
+          xcodebuild -project Eigozuke.xcodeproj -scheme Eigozuke -showdestinations > "$RUNNER_TEMP/destinations"
+          cat "$RUNNER_TEMP/destinations"
+          phone=$(sed -nE '/platform:iOS Simulator,.*name:iPhone/ s/.*id:([[:xdigit:]-]{36}),.*/\1/p' "$RUNNER_TEMP/destinations" | head -1)
+          test -n "$phone"
+          echo "PHONE=$phone" >> "$GITHUB_ENV"
+      - name: Build the iPhone app without signing
+        run: |
+          set -o pipefail
+          xcodebuild -project Eigozuke.xcodeproj -scheme Eigozuke \
+            -configuration Release -destination 'generic/platform=iOS' \
+            -derivedDataPath "$RUNNER_TEMP/iphone" CODE_SIGNING_ALLOWED=NO \
+            build | tee "$RUNNER_TEMP/device.log"
+      - name: Run the hosted tests
+        run: |
+          set -o pipefail
+          xcrun simctl bootstatus "$PHONE" -b
+          xcodebuild -project Eigozuke.xcodeproj -scheme Eigozuke \
+            -destination "platform=iOS Simulator,id=$PHONE" -parallel-testing-enabled NO \
+            -derivedDataPath "$RUNNER_TEMP/simulator" \
+            -resultBundlePath "$RUNNER_TEMP/Eigozuke.xcresult" \
+            test | tee "$RUNNER_TEMP/tests.log"
+      - name: Launch the SwiftUI app and capture the listening screen
+        run: |
+          set -euo pipefail
+          app="$RUNNER_TEMP/simulator/Build/Products/Debug-iphonesimulator/Eigozuke.app"
+          xcrun simctl install "$PHONE" "$app"
+          xcrun simctl launch --terminate-running-process "$PHONE" com.uijya5000.eigozuke -AppleLanguages '(ja)' -AppleLocale ja_JP
+          sleep 4
+          xcrun simctl io "$PHONE" screenshot "$RUNNER_TEMP/Listening.png"
+      - name: Keep the screenshot and diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Eigozuke-iOS
+          retention-days: 7
+          path: |
+            ${{ runner.temp }}/Listening.png
+            ${{ runner.temp }}/device.log
+            ${{ runner.temp }}/tests.log
+            ${{ runner.temp }}/Eigozuke.xcresult
