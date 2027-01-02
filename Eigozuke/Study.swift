@@ -107,21 +107,40 @@ enum Sheet: String, Identifiable {
 @MainActor
 final class Study: ObservableObject {
     private static let key = "study.v1"
-    private let store = StudyStore()
+    private let store: StudyStore
+    private let defaults: UserDefaults
     private var canSave = true
+    private var trackingTime = false
+    private var checkpoint: Task<Void, Never>?
 
     @Published var data: StudyData {
-        didSet { persist() }
+        didSet {
+            guard canSave else { return }
+            if oldValue.custom.count != data.custom.count {
+                StudyReminders.updateHeadlines(data: data)
+            }
+            if trackingTime {
+                // Frequent player ticks should not rewrite the entire library every second.
+                if checkpoint == nil {
+                    checkpoint = Task { @MainActor [weak self] in
+                        try? await Task.sleep(for: .seconds(10))
+                        if !Task.isCancelled { self?.persist() }
+                    }
+                }
+            } else { persist() }
+        }
     }
     @Published var client = AIClient.load()
     @Published var sheet: Sheet?
     @Published var notice: String?
     var deck: Deck { data.deck }
 
-    init() {
+    init(store: StudyStore = StudyStore(), defaults: UserDefaults = .standard) {
+        self.store = store
+        self.defaults = defaults
         data = StudyData()
         do {
-            if let stored = try store.load(legacy: UserDefaults.standard.data(forKey: Self.key)) {
+            if let stored = try store.load(legacy: defaults.data(forKey: Self.key)) {
                 data = stored
                 data.startDayIfNeeded()
                 persist()
@@ -135,10 +154,12 @@ final class Study: ObservableObject {
 
     private func persist() {
         guard canSave else { return }
+        checkpoint?.cancel()
+        checkpoint = nil
         do {
             try store.save(data)
-            if UserDefaults.standard.object(forKey: Self.key) != nil {
-                UserDefaults.standard.removeObject(forKey: Self.key)
+            if defaults.object(forKey: Self.key) != nil {
+                defaults.removeObject(forKey: Self.key)
             }
         } catch {
             notice = "学習記録を保存できません。端末の空き容量を確認してください。"
@@ -159,13 +180,23 @@ final class Study: ObservableObject {
 
     func record(correct: Bool, periodic: Bool, phrase: Phrase? = nil, reaction: Double? = nil,
                 duration: Double? = nil, pauses: Int? = nil) {
+        let firstMistake = !correct && phrase != nil && data.reviews?.values.contains { item in
+            guard let last = item.lastMistake else { return false }
+            return Calendar.current.isDateInToday(last)
+        } != true
         data.register(correct: correct, periodic: periodic, phrase: phrase, reaction: reaction,
                       duration: duration, pauses: pauses)
-        if !correct { StudyReminders.scheduleMistakeReview(data: data) }
+        if firstMistake { StudyReminders.scheduleMistakeReview(data: data) }
     }
 
     func recordTime(_ seconds: Int) {
+        trackingTime = true
+        defer { trackingTime = false }
         data.recordTime(seconds)
+    }
+
+    func flushTime() {
+        if checkpoint != nil { persist() }
     }
 
     func recordTurn() {

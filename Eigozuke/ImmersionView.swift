@@ -32,7 +32,7 @@ struct ImmersionView: View {
         }
         .scrollDismissesKeyboard(.interactively)
         .confirmationDialog("ロック中もマイクを使用します", isPresented: $confirm, titleVisibility: .visible) {
-            Button("同意して開始") { lesson.start() }
+            Button("同意して開始") { lesson.start(); scene.memo = "" }
         } message: {
             Text(disclosure)
         }
@@ -60,6 +60,8 @@ struct ImmersionView: View {
                             Spacer()
                             Button("話題を変更") { lesson.scene = nil; configuredScene = true }
                         }
+                        Text(preset.news?.title ?? preset.scenario).supportText().textSelection(.enabled)
+                        Text("AIの役割　" + preset.role).supportText()
                     } else {
                         ChatOptions(draft: $scene)
                     }
@@ -70,7 +72,13 @@ struct ImmersionView: View {
                          : "最初の1問はすぐに出題します。解説を聞き終えた時点から次の出題までの時間を計ります。")
                         .supportText()
                 }
-                if lesson.config.kind != .reflex {
+                if lesson.chatting {
+                    Toggle("会話をすぐに続ける", isOn: Binding(
+                        get: { lesson.config.continuousChat != false },
+                        set: { lesson.config.continuousChat = $0 }
+                    )).font(.subheadline.bold())
+                }
+                if lesson.config.kind == .periodic || (lesson.chatting && lesson.config.continuousChat == false) {
                     HStack {
                         Label("出題間隔", systemImage: "timer").font(.subheadline.bold())
                         Spacer()
@@ -172,7 +180,8 @@ struct ImmersionView: View {
                 if !lesson.example.isEmpty { Text(lesson.example).font(.headline).foregroundStyle(Color.brand) }
                 if !lesson.answer.isEmpty { Text("回答　" + lesson.answer).font(.body) }
                 if !lesson.feedback.isEmpty { Text(lesson.feedback) }
-                if !lesson.measurement.isEmpty { Text(lesson.measurement).supportText() }
+                if !lesson.measurement.isEmpty { Text(lesson.measurement).supportText()
+                    Text("発音・流暢さは採点対象外です。").supportText() }
                 if !lesson.status.isEmpty { Text(lesson.status).font(.headline) }
             }.multilineTextAlignment(.center).padding(18).frame(maxWidth: .infinity, minHeight: 150)
                 .background(Color.paper, in: RoundedRectangle(cornerRadius: 18))

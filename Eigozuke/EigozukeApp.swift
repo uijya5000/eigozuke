@@ -119,6 +119,7 @@ struct RootView: View {
             if newPhase == .background { audio.cancelRecording() }
             if newPhase == .active { StudyReminders.refreshIfNeeded(data: study.data); routeIfNeeded() }
             updateTime()
+            if newPhase == .background { study.flushTime() }
         }
         .onChange(of: audio.playing) { _, _ in updateTime() }
         .onReceive(tick) { _ in
@@ -183,6 +184,7 @@ struct RootView: View {
             }
         }
         countingFrom = (audio.playing || immersion.since != nil) ? (countingFrom ?? now) : nil
+        if countingFrom == nil { study.flushTime() }
         widgetTime()
     }
 

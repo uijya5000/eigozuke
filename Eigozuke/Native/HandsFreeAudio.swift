@@ -170,7 +170,7 @@ final class HandsFreeAudio: NSObject {
             let privateRoute = session.currentRoute.outputs.contains {
                 [.headphones, .bluetoothA2DP, .bluetoothHFP, .bluetoothLE].contains($0.portType)
             }
-            try session.setCategory(.playAndRecord, mode: .voiceChat, options: [.defaultToSpeaker, .allowBluetooth])
+            try session.setCategory(.playAndRecord, mode: .voiceChat, options: [.defaultToSpeaker, .allowBluetoothHFP])
             try session.setActive(true)
             ownership = true
             let audio = AVAudioEngine()

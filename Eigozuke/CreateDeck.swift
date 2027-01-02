@@ -1,5 +1,6 @@
 import SwiftUI
 import AVFoundation
+import Combine
 
 struct CreateDeck: View {
     @EnvironmentObject private var study: Study
@@ -221,7 +222,8 @@ private struct MemoRecorder: View {
                 Text("文字起こしの後、作問の前に文章を編集できます。機密情報を含む録音は送信しないでください。")
             }
             .onChange(of: phase) { _, value in if value == .background { discard() } }
-            .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.routeChangeNotification)) { note in
+            .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.routeChangeNotification)
+                .receive(on: DispatchQueue.main)) { note in
                 let reason = note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt
                 if reason == AVAudioSession.RouteChangeReason.oldDeviceUnavailable.rawValue { stopListening() }
             }

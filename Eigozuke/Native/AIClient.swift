@@ -153,6 +153,7 @@ struct AIClient {
         guard status == errSecSuccess else {
             throw AIError("接続設定をキーチェーンに保存できませんでした。")
         }
+        UserDefaults.standard.removeObject(forKey: Self.consentKey)
     }
 
     static func clear() throws {
@@ -224,9 +225,13 @@ struct AIClient {
         return try await send("speech", body: body, contentType: "application/json", accept: "audio/mpeg")
     }
 
-    func transcribe(_ audio: Data) async throws -> String {
+    func transcribe(_ audio: Data, allowEmpty: Bool = false) async throws -> String {
         let data = try await send("transcribe", body: audio, contentType: "audio/mp4")
-        return try decode(TextResponse.self, from: data).text
+        let result = try decode(TextResponse.self, from: data).text
+        guard allowEmpty || !result.trimmed.isEmpty else {
+            throw AIError("声を聞き取れませんでした。もう一度話してください。")
+        }
+        return result
     }
 
     private struct TextResponse: Decodable { let text: String }

@@ -519,10 +519,6 @@ private extension AudioEngine {
         guard !reserved, let type = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt else { return }
         switch AVAudioSession.InterruptionType(rawValue: type) {
         case .began:
-            // A delayed suspension notification belongs to the previous session.
-            // It can arrive just after a remote play command wakes the app.
-            let reason = note.userInfo?[AVAudioSessionInterruptionReasonKey] as? UInt
-            if reason == AVAudioSession.InterruptionReason.appWasSuspended.rawValue { return }
             let resume = playing || interrupted
             pause()
             interrupted = resume

@@ -163,6 +163,7 @@ struct ConversationView: View {
                 }.buttonStyle(ActionStyle(primary: false)).disabled(!options.valid)
                 Button {
                     lesson.open(.conversation, chat: options.context, level: level, speed: speed)
+                    options.memo = ""
                 } label: {
                     Label("ハンズフリーで練習", systemImage: "waveform")
                 }.buttonStyle(ActionStyle()).disabled(!options.valid)

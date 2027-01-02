@@ -25,7 +25,7 @@ struct NewsArticle: Codable, Identifiable, Equatable {
             return "日時不明"
         }
         let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "ja_JP")
+        formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.timeZone = TimeZone(identifier: "Asia/Tokyo")
         formatter.dateFormat = "yyyy/M/d HH:mm"
         return formatter.string(from: date)
@@ -78,9 +78,8 @@ struct AIUsageSection: View {
             if let usage {
                 LabeledContent("作問と採点", value: usage.providerName)
                 LabeledContent("会話・録音と読み上げ", value: "OpenAI")
-                if !usage.textReady || !usage.openAIReady {
-                    Text("サーバーで未設定の機能があります。").supportText()
-                }
+                if !usage.textReady { Text("サーバーで作問・採点の設定が必要です。").supportText() }
+                if !usage.openAIReady { Text("サーバーでOpenAIの設定が必要です。").supportText() }
                 Toggle("上記のAIへの送信を許可", isOn: Binding(
                     get: { approved },
                     set: { value in
@@ -164,7 +163,6 @@ struct NewsView: View {
                 } else {
                     controls
                     if progress != nil { ProgressView("処理中…") }
-                    if !message.isEmpty { Text(message).supportText() }
                     if let feed {
                         results(feed)
                     }
@@ -181,6 +179,11 @@ struct NewsView: View {
                     }
                 }
             }
+            .alert("ニュース", isPresented: Binding(
+                get: { !message.isEmpty }, set: { if !$0 { message = "" } }
+            )) {
+                Button("閉じる", role: .cancel) {}
+            } message: { Text(message) }
             .confirmationDialog("サーバーの毎朝の登録を解除し、取得した見出しを削除しますか？",
                                 isPresented: $confirmClear, titleVisibility: .visible) {
                 Button("登録解除", role: .destructive) { search(.clear) }
@@ -219,6 +222,9 @@ struct NewsView: View {
 
     @ViewBuilder
     private func results(_ bulletin: NewsBulletin) -> some View {
+        if let checked = bulletin.checkedAt {
+            Text("最終確認　\(NewsArticle.dateLabel(checked))（日本時間）").supportText()
+        }
         if !bulletin.missing.isEmpty {
             Text("直近7日間の見出しを取得できませんでした（\(bulletin.missing.joined(separator: "、"))）。")
                 .supportText()
@@ -230,7 +236,11 @@ struct NewsView: View {
                     Picker("フレーズ数", selection: $count) {
                         ForEach([3, 5, 10], id: \.self) { n in Text("\(n) 問").tag(n) }
                     }
-                    Text("見出しだけをもとに要点、重要語と例文を作ります。記事本文は取得しません。").supportText()
+                    if let client = study.client, client.consentGranted {
+                        Text("選んだ見出しと掲載情報を\(client.providerName)に送り、要点・重要語・例文を作ります。記事本文は取得しません。").supportText()
+                    } else {
+                        Text("教材を作るには、設定でAIへの送信を許可してください。").supportText()
+                    }
                 }.disabled(progress != nil)
             }
             Section("過去7日間の見出し・日本時間") {
@@ -253,6 +263,7 @@ struct NewsView: View {
                         } else {
                             Button("教材を作成・保存") { generate(article) }
                                 .buttonStyle(ActionStyle(primary: false))
+                                .disabled(study.client?.consentGranted != true)
                         }
                     }.padding(.vertical, 5)
                 }

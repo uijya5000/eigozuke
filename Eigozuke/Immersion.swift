@@ -19,8 +19,10 @@ struct LessonSettings: Codable, Equatable {
     var minutes = 30
     var maxMisses = 3
     var systemVoice = false
+    var continuousChat: Bool? = true
     static let intervals = [10, 30, 60, 180, 300, 600, 900, 1800]
     func delay() -> Int {
+        if kind == .conversation && continuousChat != false { return 0 }
         guard kind != .reflex else { return 1 }
         return interval == 0 ? Self.intervals.randomElement() ?? 30 : interval
     }
@@ -106,7 +108,7 @@ struct LessonServices {
     }
 
     init(client: AIClient) {
-        transcribe = { try await client.transcribe($0) }
+        transcribe = { try await client.transcribe($0, allowEmpty: true) }
         grade = { phrase, answer, level in
             let result = try await client.grade(phrase: phrase, answer: answer, level: level)
             let response = [result.feedback, result.correction ?? ""].filter { !$0.isEmpty }.joined(separator: " ")
@@ -361,6 +363,7 @@ final class Immersion: ObservableObject {
         history = []
         coaching = nil
         services = nil
+        scene = nil
         phase = .finished
     }
 
@@ -480,7 +483,7 @@ final class Immersion: ObservableObject {
             if !progress.exhausted {
                 try await say(feedback, local: true)
                 nextAfterPause = false
-                progress.wait(after: Date(), delay: config.delay())
+                progress.wait(after: Date(), delay: max(1, config.delay()))
             }
         }
     }

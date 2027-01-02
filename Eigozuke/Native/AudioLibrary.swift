@@ -77,7 +77,7 @@ private struct Clip {
 final class AudioLibrary {
     var speech: (@MainActor (String, String?) async throws -> Data)?
     private var generating = Set<URL>()
-    private var folder: URL { URL.applicationSupportDirectory.appending(directory: "LessonAudio") }
+    private var folder: URL { URL.applicationSupportDirectory.appending(path: "LessonAudio", directoryHint: .isDirectory) }
     private func fileURL(_ text: String, voice: String?, ephemeral: Bool = false) -> URL {
         let key = (voice ?? "coral") + "\n" + text
         let token = SHA256.hash(data: Data(key.utf8)).map { String(format: "%02x", $0) }.joined()

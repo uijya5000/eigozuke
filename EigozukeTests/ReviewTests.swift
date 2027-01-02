@@ -120,7 +120,56 @@ final class ReviewTests: XCTestCase {
     }
 
     @MainActor
-    func testDailyRemindersRespectOptInAndProtectPrivateText() throws {
+    func testTimerWritesOnPauseAndBeforeOtherProgressChanges() async throws {
+        let id = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: id))
+        let directory = URL.temporaryDirectory.appending(path: id, directoryHint: .isDirectory)
+        defer {
+            defaults.removePersistentDomain(forName: id)
+            try? FileManager.default.removeItem(at: directory)
+        }
+        let store = StudyStore(directory: directory)
+        let study = Study(store: store, defaults: defaults)
+        study.recordTime(2)
+        study.recordTime(3)
+        XCTAssertEqual(study.data.stats.seconds, 5)
+        XCTAssertNil(try store.load(legacy: nil))
+        study.flushTime()
+        XCTAssertEqual(try store.load(legacy: nil)?.stats.seconds, 5)
+        study.recordTime(10)
+        study.recordTurn()
+        XCTAssertEqual(try store.load(legacy: nil)?.stats.seconds, 15)
+        XCTAssertEqual(try store.load(legacy: nil)?.stats.turns, 1)
+    }
+
+    @MainActor
+    func testNewsReminderRequiresConsentAndChecksFreshnessAtDelivery() async throws {
+        var plan = ReminderSettings(kinds: [.news])
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        let article = NewsArticle(id: "article", title: "公開見出し", source: "日刊テスト",
+                                  publishedAt: formatter.string(from: day.addingTimeInterval(-1800)),
+                                  fetchedAt: formatter.string(from: day),
+                                  url: "https://news.example.org/1", topic: "検索語")
+        var deck = Deck(id: "example", title: "私的な教材", phrases: [phrase])
+        deck.news = article
+        var data = StudyData(custom: [deck])
+        let hidden = StudyReminders.requests(plan, data: data, now: day)
+        XCTAssertFalse(hidden.contains { $0.content.body.contains(article.title) })
+        plan.includeHeadline = true
+        let visible = StudyReminders.requests(plan, data: data, now: day)
+        let headline = try XCTUnwrap(visible.first)
+        XCTAssertTrue(headline.content.body.contains(article.title))
+        XCTAssertTrue(headline.content.body.contains(article.source))
+        XCTAssertFalse(headline.content.body.contains(article.topic))
+        XCTAssertFalse(visible.dropFirst().contains { $0.content.body.contains(article.title) })
+        data.remove(deck.id)
+        let removed = StudyReminders.requests(plan, data: data, now: day)
+        XCTAssertFalse(removed.contains { $0.content.body.contains(article.title) })
+    }
+
+    @MainActor
+    func testDailyRemindersRespectOptInAndProtectPrivateText() async throws {
         var data = StudyData()
         let plan = ReminderSettings(kinds: Set(ReminderKind.allCases))
         XCTAssertTrue(StudyReminders.requests(ReminderSettings(), data: data, now: day).isEmpty)

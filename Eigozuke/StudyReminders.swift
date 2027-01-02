@@ -14,6 +14,7 @@ struct ReminderSettings: Codable, Equatable {
     var kinds: Set<ReminderKind> = []
     var hour = 8
     var minute = 0
+    var includeHeadline: Bool?
 }
 
 @MainActor
@@ -39,6 +40,11 @@ enum StudyReminders {
 
     static func scheduleMistakeReview(data: StudyData) {
         if settings.kinds.contains(.mistake) { refresh(data) }
+    }
+
+    static func updateHeadlines(data: StudyData) {
+        let plan = settings
+        if plan.kinds.contains(.news), plan.includeHeadline == true { refresh(data) }
     }
 
     private static func refresh(_ data: StudyData) {
@@ -69,6 +75,9 @@ enum StudyReminders {
         try Task.checkCancellation()
         center.removePendingNotificationRequests(withIdentifiers:
             previous.map(\.identifier).filter { $0.hasPrefix("daily-study-") })
+        if let index = ReminderKind.allCases.firstIndex(of: .news) {
+            center.removeDeliveredNotifications(withIdentifiers: (0..<7).map { "daily-study-\(index)-\($0)" })
+        }
         let now = Date()
         for request in requests(plan, data: data, now: now) {
             try Task.checkCancellation()
@@ -88,12 +97,11 @@ enum StudyReminders {
             for (index, kind) in ReminderKind.allCases.enumerated() where plan.kinds.contains(kind) {
                 guard let fire = calendar.date(byAdding: .minute, value: 15 * index, to: base),
                       fire > now, calendar.isDate(fire, inSameDayAs: date) else { continue }
-                let selected = (calendar.ordinality(of: .day, in: .year, for: date) ?? 1) % Lessons.basics.count
-                let phrase = Lessons.basics[selected]
+                let phrase = Lessons.basics[StudyWidgetData.phrase(on: date)]
                 let content = UNMutableNotificationContent()
                 content.title = kind.rawValue
                 content.sound = .default
-                // Lock-screen content never includes user-entered phrases, articles or meeting notes.
+                // Never display user-entered topics, custom phrases or meeting notes.
                 switch kind {
                 case .morning: content.body = phrase.english + "　" + phrase.japanese
                 case .reflex: content.body = "英語でどう言う？　" + (Lessons.basics.randomElement() ?? phrase).japanese
@@ -107,7 +115,12 @@ enum StudyReminders {
                           }) else { continue }
                     content.body = "学習記録で、昨日の間違いを復習しましょう。"
                 case .news:
-                    content.body = "Which headline caught your eye today, and why?"
+                    if plan.includeHeadline == true,
+                       let item = freshHeadline(in: data, now: now, fire: fire) {
+                        content.body = "\(item.source)「\(item.title.prefix(80))」\nWhat do you think about this news?"
+                    } else {
+                        content.body = "Which headline caught your eye today, and why?"
+                    }
                 }
                 let parts = calendar.dateComponents([.year, .month, .day, .hour, .minute], from: fire)
                 let trigger = UNCalendarNotificationTrigger(dateMatching: parts, repeats: false)
@@ -116,6 +129,24 @@ enum StudyReminders {
             }
         }
         return scheduled
+    }
+
+    // Evaluate freshness at delivery time, including requests scheduled for tomorrow.
+    private static func freshHeadline(in data: StudyData, now: Date, fire: Date) -> NewsArticle? {
+        let full = ISO8601DateFormatter()
+        full.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        let plain = ISO8601DateFormatter()
+        func parse(_ date: String) -> Date? { full.date(from: date) ?? plain.date(from: date) }
+        var latest: NewsArticle?
+        var newest = fire.addingTimeInterval(-86_400)
+        for article in data.custom.compactMap(\.news) {
+            guard article.link != nil, !article.title.trimmed.isEmpty, !article.source.trimmed.isEmpty,
+                  let published = parse(article.publishedAt), let fetched = parse(article.fetchedAt),
+                  published > newest, published <= fetched, fetched <= now else { continue }
+            newest = published
+            latest = article
+        }
+        return latest
     }
 }
 
@@ -145,8 +176,15 @@ struct ReminderPreferences: View {
                         }
                     }
                 }
+                if plan.kinds.contains(.news) {
+                    Toggle("保存したニュースの見出しを通知に表示", isOn: Binding(
+                        get: { plan.includeHeadline == true },
+                        set: { plan.includeHeadline = $0 }
+                    ))
+                    Text("オンにすると、掲載から24時間以内の見出しと媒体名がロック画面にも表示されます。該当する教材がない日は一般的な質問を表示します。").supportText()
+                }
             } footer: {
-                Text("端末の時刻に合わせて最大1週間分を予約し、アプリを開くと更新します。前日に誤答がある場合だけ復習を通知します。通知には基本教材と一般的な質問だけを表示します。")
+                Text("端末の時刻に合わせて最大1週間分を予約し、アプリを開くと更新します。前日に誤答がある場合だけ復習を通知します。会議メモや検索語は表示しません。")
             }
             Section {
                 Button("通知設定を保存") {
