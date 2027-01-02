@@ -50,6 +50,14 @@ jobs:
       BUILD_NUMBER: ${{ needs.verify.outputs.build }}
       APP_VERSION: ${{ needs.verify.outputs.version }}
     steps:
+      - name: Confirm signing setup before archiving
+        env:
+          HAS_SIGNING_KEY: ${{ secrets.ASC_SIGNING_B64 != '' }}
+        run: |
+          if [ "$HAS_SIGNING_KEY" != true ]; then
+            echo "::error::Missing ASC_SIGNING_B64 in testflight-eigozuke-1. No Apple request was made."
+            exit 1
+          fi
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false

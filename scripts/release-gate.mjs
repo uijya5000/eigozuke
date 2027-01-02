@@ -54,6 +54,33 @@ export function checkSteps(jobs) {
     'Missing successful iPhone build, launch or tests')
 }
 
+// A setup fix may require new workflow code. A GitHub rerun would use the
+// old workflow. Allow an explicit empty commit retry of a failed upload only.
+export function checkRetry(run, jobs, id) {
+  requireCheck(run?.id === id && run.status === 'completed' && run.conclusion === 'failure' &&
+    run.event === 'push' && run.head_branch === 'testflight-1-0-1' &&
+    run.path === '.github/workflows/testflight.yml' && run.head_repository?.full_name === repo &&
+    run.actor?.login === owner && run.triggering_actor?.login === owner &&
+    /^[0-9a-f]{40}$/.test(run.head_sha), 'Not a failed owner release')
+  requireCheck(jobs.some(job=>job.name === 'verify' && job.conclusion === 'success') &&
+    jobs.some(job=>job.name === 'distribute' && job.conclusion === 'failure' &&
+      job.steps?.some(step=>step.name === 'Check existing Apple registration and upload for internal TestFlight' &&
+        step.conclusion === 'failure')), 'Only failed signing or upload jobs are eligible for retry')
+}
+
+function retryFailedRelease(before) {
+  const match = /^Retry internal TestFlight run ([1-9]\d{0,14})$/.exec(git('show','-s','--format=%B','HEAD'))
+  if (!match) return false
+  requireCheck(git('show','-s','--format=%P','HEAD') === before &&
+    git('rev-parse','HEAD^{tree}') === git('rev-parse',before + '^{tree}'), 'Retry must be a single empty commit')
+  const route = 'actions/runs/' + match[1]
+  const run = api(route)
+  checkRetry(run,api(route + '/jobs').jobs,Number(match[1]))
+  git('merge-base','--is-ancestor',run.head_sha,before)
+  git('diff','--exit-code','--quiet',run.head_sha,'HEAD','--','.', ...controller.map(path=>':(exclude)' + path))
+  return true
+}
+
 async function verify() {
   const env = process.env
   requireCheck(env.GITHUB_REPOSITORY === repo && env.GITHUB_EVENT_NAME === 'push' &&
@@ -68,7 +95,7 @@ async function verify() {
   const previous = releaseVersion(git('show',before + ':' + project))
   const current = releaseVersion(git('show','HEAD:' + project))
   const changed = git('diff','--name-only',before,'HEAD','--',...controller)
-  const upload = shouldUpload(previous, current, Boolean(changed))
+  const upload = shouldUpload(previous, current, Boolean(changed)) || retryFailedRelease(before)
   const runs = api('actions/workflows/ios.yml/runs?branch=ios&event=push&per_page=1&head_sha=' + revision)
   const id = runs.workflow_runs[0]?.id
   requireCheck(Number.isSafeInteger(id), 'No iOS test run for this commit')

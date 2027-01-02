@@ -9,12 +9,23 @@ const bundle = 'com.uijya5000.eigozuke'
 class ReleaseError extends Error {}
 
 export function signingInfo(input) {
-  const [team, issuer, kid, ...lines] = Buffer.from(input ?? '', 'base64').toString('ascii').trim().split(/\r?\n/)
+  const text = input?.trim()
+  if (!text) throw new ReleaseError('Missing ASC_SIGNING_B64 in the testflight-eigozuke-1 environment. No Apple request was made.')
+  // A multiline environment secret can be entered directly on iPhone.
+  // Retain compatibility with the original single-line Base64 value.
+  const record = text.includes('-----BEGIN PRIVATE KEY-----') ? text : Buffer.from(text,'base64').toString('utf8')
+  const [team, issuer, kid, ...lines] = record.trim().split(/\r?\n/).map(line=>line.trim())
   const pem = lines.join('\n')
   if (!/^[A-Z0-9]{10}$/.test(team) || !/^[A-Z0-9]{10}$/.test(kid) ||
       !/^[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}$/i.test(issuer) ||
       !/^-----BEGIN PRIVATE KEY-----\n[A-Za-z\d+/=\n]+\n-----END PRIVATE KEY-----$/.test(pem)) {
-    throw new ReleaseError('Missing or invalid ASC_SIGNING_B64 in the Eigozuke release environment.')
+    throw new ReleaseError('Invalid ASC_SIGNING_B64. Expected Team ID, Issuer ID, Key ID and the full .p8 contents on separate lines.')
+  }
+  try {
+    const key = createPrivateKey(pem)
+    if (key.asymmetricKeyType !== 'ec' || key.asymmetricKeyDetails?.namedCurve !== 'prime256v1') throw new Error()
+  } catch {
+    throw new ReleaseError('Invalid App Store Connect .p8 key. No Apple request was made.')
   }
   return {team, issuer, kid, pem}
 }

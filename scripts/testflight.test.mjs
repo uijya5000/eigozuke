@@ -1,6 +1,6 @@
 import {test} from 'node:test'
 import {readFileSync} from 'node:fs'
-import {releaseVersion,shouldUpload,checkRun,checkSteps} from './release-gate.mjs'
+import {releaseVersion,shouldUpload,checkRun,checkSteps,checkRetry} from './release-gate.mjs'
 import assert from 'node:assert/strict'
 import {generateKeyPairSync} from 'node:crypto'
 import {preflight, signingInfo, options} from './testflight.mjs'
@@ -88,4 +88,32 @@ test('both a successful build and real simulator steps are mandatory', ()=>{
   assert.throws(()=>checkSteps([{...job,steps:steps.slice(1)}]))
   steps[2].conclusion='skipped'
   assert.throws(()=>checkSteps([job]))
+})
+test('iPhone multiline entries, CRLF and original Base64 use the same credentials',()=>{
+  assert.deepEqual(signingInfo(fixture),config)
+  assert.deepEqual(signingInfo('  ' + fixture.replaceAll('\n','\r\n') + '  '),config)
+  assert.deepEqual(signingInfo(Buffer.from(fixture).toString('base64').match(/.{1,60}/g).join('\n')),config)
+})
+test('bad credentials stop without echoing their contents',()=>{
+  for (const value of [' ', 'not-a-key', fixture.replace('BEGIN PRIVATE','BEGIN PUBLIC'),
+                       fixture.replace(/-----BEGIN PRIVATE KEY-----\n.*\n/,'-----BEGIN PRIVATE KEY-----\nAAAA\n')]) {
+    assert.throws(()=>signingInfo(value), e=>/Missing|Invalid/.test(e.message) &&
+      !e.message.includes('ABCDEFGHIJ') && !e.message.includes('PRIVATE KEY') && !e.message.includes('not-a-key'))
+  }
+})
+test('only a failed owner release which reached signing may be retried after a workflow fix',()=>{
+  const run={id:123,head_sha:'d'.repeat(40),head_branch:'testflight-1-0-1',event:'push',
+    path:'.github/workflows/testflight.yml',head_repository:{full_name:'uijya5000/eigozuke'},
+    actor:{login:'uijya5000'},triggering_actor:{login:'uijya5000'},status:'completed',conclusion:'failure'}
+  const jobs=[{name:'verify',conclusion:'success'}, {name:'distribute',conclusion:'failure',
+    steps:[{name:'Check existing Apple registration and upload for internal TestFlight',conclusion:'failure'}]}]
+  assert.doesNotThrow(()=>checkRetry(run,jobs,123))
+  for(const change of [{id:2},{status:'in_progress'},{conclusion:'success'},{conclusion:'cancelled'},
+    {event:'pull_request'},{head_branch:'main'},{actor:{login:'other'}},{triggering_actor:{login:'other'}},
+    {path:'.github/workflows/ios.yml'},{head_sha:'invalid'},{head_repository:null}]) {
+    assert.throws(()=>checkRetry({...run,...change},jobs,123))
+  }
+  assert.throws(()=>checkRetry(run,jobs.slice(1),123))
+  jobs[1].steps[0].conclusion='skipped'
+  assert.throws(()=>checkRetry(run,jobs,123))
 })
