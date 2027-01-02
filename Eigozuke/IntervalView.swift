@@ -49,6 +49,7 @@ struct PendingInterval: Codable {
 
 struct IntervalView: View {
     let active: Bool
+    @EnvironmentObject private var lesson: Immersion
     @EnvironmentObject private var study: Study
     @EnvironmentObject private var audio: AudioEngine
     @Environment(\.scenePhase) private var phase
@@ -119,6 +120,14 @@ struct IntervalView: View {
         VStack(spacing: 0) {
             SceneHeader(image: "meeting", title: "定期出題")
             VStack(alignment: .leading, spacing: 17) {
+                Button {
+                    if !selected.isEmpty { study.select(selected, audio: audio) }
+                    lesson.open(.periodic)
+                    lesson.config.goal = goal
+                    lesson.config.interval = interval
+                } label: {
+                    Label("ロック中の音声練習を設定", systemImage: "mic.fill")
+                }.buttonStyle(ActionStyle(primary: false))
                 Text("会議の英語を、少しずつ").font(.title2.bold())
                 Text("最初の1問はすぐに再生します。正解すると、指定した時間のあとに次の問題が流れます。")
                     .supportText()

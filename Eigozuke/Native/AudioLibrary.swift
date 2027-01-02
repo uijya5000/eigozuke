@@ -7,11 +7,13 @@ struct AudioTrack: Equatable {
     let japanese: String
     let english: String
     let bundledIndex: Int?
+    let voice: String?
 
-    init(japanese: String, english: String, bundledIndex: Int? = nil) {
+    init(japanese: String, english: String, bundledIndex: Int? = nil, voice: String? = nil) {
         self.japanese = japanese
         self.english = english
         self.bundledIndex = bundledIndex
+        self.voice = voice
     }
 
     var bundledCue: LessonCue? {
@@ -21,10 +23,11 @@ struct AudioTrack: Equatable {
 }
 
 enum AudioFailure: LocalizedError {
-    case missingAudio, missingSpeech, microphone, recording
+    case missingAudio, missingSpeech, microphone, recording, busy
 
     var errorDescription: String? {
         switch self {
+        case .busy: return "音声を作成中です。しばらくお待ちください。"
         case .missingAudio: return "音声ファイルを再生できません。"
         case .missingSpeech: return "読み上げには OpenAI の接続設定が必要です。"
         case .microphone: return "iPhoneの設定でマイクの使用を許可してください。"
@@ -72,7 +75,50 @@ private struct Clip {
 // needs to wake a timer or start a network request between phrases.
 @MainActor
 final class AudioLibrary {
-    var speech: (@MainActor (String) async throws -> Data)?
+    var speech: (@MainActor (String, String?) async throws -> Data)?
+    private var generating = Set<URL>()
+    private var folder: URL { URL.applicationSupportDirectory.appending(directory: "LessonAudio") }
+    private func fileURL(_ text: String, voice: String?, ephemeral: Bool = false) -> URL {
+        let key = (voice ?? "coral") + "\n" + text
+        let token = SHA256.hash(data: Data(key.utf8)).map { String(format: "%02x", $0) }.joined()
+        return (ephemeral ? conversationFolder : folder).appending(path: token + ".mp3")
+    }
+
+    func hasOffline(_ tracks: [AudioTrack]) -> Bool {
+        !tracks.isEmpty && tracks.allSatisfy { track in
+            track.bundledCue != nil || [track.japanese, track.english].allSatisfy {
+                FileManager.default.fileExists(atPath: fileURL($0, voice: track.voice).path)
+            }
+        }
+    }
+
+    func removeOffline(_ tracks: [AudioTrack], keeping: [AudioTrack]) {
+        let protected = Set(keeping.filter { $0.bundledCue == nil }.flatMap { track in
+            [track.japanese, track.english].map { fileURL($0, voice: track.voice) }
+        })
+        for track in tracks where track.bundledCue == nil {
+            for text in [track.japanese, track.english] {
+                let url = fileURL(text, voice: track.voice)
+                if !protected.contains(url) { try? FileManager.default.removeItem(at: url) }
+            }
+        }
+    }
+
+    func saveOffline(_ tracks: [AudioTrack], regenerate: Bool) async throws {
+        var saved = Set<URL>()
+        for track in tracks where track.bundledCue == nil {
+            for text in [track.japanese, track.english] {
+                try Task.checkCancellation()
+                guard saved.insert(fileURL(text, voice: track.voice)).inserted else { continue }
+                _ = try await audioURL(text, voice: track.voice, regenerate: regenerate)
+            }
+        }
+    }
+
+    func speechData(_ text: String, voice: String?, ephemeral: Bool) async throws -> Data {
+        let url = try await audioURL(text, voice: voice, conversation: ephemeral)
+        return try Data(contentsOf: url)
+    }
 
     func deck(for tracks: [AudioTrack]) async throws -> AudioDeck {
         if tracks.count == Lessons.cues.count,
@@ -101,9 +147,8 @@ final class AudioLibrary {
                 cues.append(LessonCue(start: start, end: cursor.seconds,
                                       gap: cue.gap, answer: cue.answer, repeatStart: cue.repeatStart))
             } else {
-                async let japanese = voice(track.japanese)
-                async let english = voice(track.english)
-                let (ja, en) = try await (japanese, english)
+                let ja = try await voice(track.japanese, selected: track.voice)
+                let en = try await voice(track.english, selected: track.voice)
                 try Task.checkCancellation()
                 try ja.append(to: output, at: &cursor)
                 let gap = cursor.seconds - start
@@ -121,7 +166,8 @@ final class AudioLibrary {
 
     func sample(_ track: AudioTrack, english: Bool) async throws -> AVPlayerItem {
         guard let cue = track.bundledCue else {
-            return try await speechItem(english ? track.english : track.japanese)
+            let url = try await audioURL(english ? track.english : track.japanese, voice: track.voice)
+            return AVPlayerItem(url: url)
         }
         let clip = try await Clip(url: bundled("lesson"))
         let start = cue.start + (english ? cue.answer : 0)
@@ -160,8 +206,8 @@ final class AudioLibrary {
         return url
     }
 
-    private func voice(_ text: String) async throws -> Clip {
-        let url = try await audioURL(text)
+    private func voice(_ text: String, selected: String?) async throws -> Clip {
+        let url = try await audioURL(text, voice: selected)
         do {
             return try await Clip(url: url)
         } catch {
@@ -170,17 +216,24 @@ final class AudioLibrary {
         }
     }
 
-    private func audioURL(_ text: String, conversation: Bool = false) async throws -> URL {
-        let folder = conversation ? conversationFolder : URL.cachesDirectory.appending(path: "Speech", directoryHint: .isDirectory)
-        let token = SHA256.hash(data: Data(text.utf8)).map { String(format: "%02x", $0) }.joined()
-        let file = folder.appendingPathComponent(token).appendingPathExtension("mp3")
-        if FileManager.default.fileExists(atPath: file.path) { return file }
+    private func audioURL(_ text: String, voice: String? = nil, conversation: Bool = false,
+                          regenerate: Bool = false) async throws -> URL {
+        let file = fileURL(text, voice: voice, ephemeral: conversation)
+        var folder = file.deletingLastPathComponent()
+        if !regenerate && FileManager.default.fileExists(atPath: file.path) { return file }
+        guard generating.insert(file).inserted else { throw AudioFailure.busy }
+        defer { generating.remove(file) }
         guard let speech else { throw AudioFailure.missingSpeech }
         try Task.checkCancellation()
-        let mp3 = try await speech(text)
+        let mp3 = try await speech(text, voice)
         try Task.checkCancellation()
         guard !mp3.isEmpty else { throw AudioFailure.missingAudio }
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        var exclusions = URLResourceValues()
+        exclusions.isExcludedFromBackup = true
+        try folder.setResourceValues(exclusions)
+        // Validate before replacing an existing download.
+        guard (try? AVAudioPlayer(data: mp3).duration) ?? 0 > 0 else { throw AudioFailure.missingAudio }
         try mp3.write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
         return file
     }

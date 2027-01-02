@@ -7,6 +7,11 @@ struct Phrase: Codable, Equatable {
     let english: String
     let alternatives: [String]
     let point: String
+    var vocabulary: String? = nil
+    var background: String? = nil
+
+    // Match identical phrases across decks, even after a voice or order change.
+    var reviewID: String { japanese + "\u{1F}" + english.lowercased() }
 
     func matches(_ answer: String) -> Bool {
         Lessons.matches(answer, english: english, alternatives: alternatives)
@@ -45,61 +50,71 @@ enum Lessons {
             japanese: "念のため確認ですが",
             english: "Just to clarify.",
             alternatives: ["Just to make sure.", "Just to double check.", "Just to confirm."],
-            point: "話の途中で確認したいときは、Just to clarify のあとに質問を続けます。"
+            point: "話の途中で確認したいときは、Just to clarify のあとに質問を続けます。",
+            vocabulary: "clarify　はっきりさせる"
         ),
         Phrase(
             japanese: "ということは、リリースは延期ですか？",
             english: "Does that mean we're pushing back the release?",
             alternatives: ["Does that mean the release is delayed?", "So the release is postponed?", "Are we pushing back the release?", "Is the release delayed?"],
-            point: "push back は予定を後ろにずらすこと。逆に前倒しするときは move up を使います。"
+            point: "push back は予定を後ろにずらすこと。逆に前倒しするときは move up を使います。",
+            vocabulary: "push back　延期する"
         ),
         Phrase(
             japanese: "私の理解では、明日が締め切りです。",
             english: "My understanding is that the deadline is tomorrow.",
             alternatives: ["As I understand it, the deadline is tomorrow.", "I understand that the deadline is tomorrow."],
-            point: "My understanding is that … で、自分の理解が合っているか相手に確認できます。"
+            point: "My understanding is that … で、自分の理解が合っているか相手に確認できます。",
+            vocabulary: "deadline　締め切り"
         ),
         Phrase(
             japanese: "それは予算次第です。",
             english: "It depends on the budget.",
             alternatives: ["That depends on the budget.", "It depends on our budget."],
-            point: "「何に左右されるか」は depends on のあとに置きます。天気次第なら on the weather です。"
+            point: "「何に左右されるか」は depends on のあとに置きます。天気次第なら on the weather です。",
+            vocabulary: "depend on　〜次第である"
         ),
         Phrase(
             japanese: "気になっているのは、スケジュールです。",
             english: "What I'm concerned about is the schedule.",
             alternatives: ["I'm concerned about the schedule.", "I'm worried about the schedule."],
-            point: "What I’m concerned about is … と切り出すと、心配な点を一つに絞って伝えられます。"
+            point: "What I’m concerned about is … と切り出すと、心配な点を一つに絞って伝えられます。",
+            vocabulary: "concerned about　〜を心配している"
         ),
         Phrase(
             japanese: "もう一度言ってもらえますか？",
             english: "Could you say that again?",
             alternatives: ["Can you repeat that?", "Could you repeat that?", "Can you say that again?", "Could you say that one more time?"],
-            point: "聞き逃したときの丁寧な頼み方です。ゆっくり話してほしいときは最後に more slowly を加えます。"
+            point: "聞き逃したときの丁寧な頼み方です。ゆっくり話してほしいときは最後に more slowly を加えます。",
+            vocabulary: "again　もう一度"
         ),
         Phrase(
             japanese: "ちょっと待ってください。",
             english: "Hold on a second.",
             alternatives: ["Give me a second.", "Just a moment.", "One moment please.", "Wait a second."],
-            point: "a second は「ほんの少し」の意味。丁寧に頼むときは最後に please を添えます。"
+            point: "a second は「ほんの少し」の意味。丁寧に頼むときは最後に please を添えます。",
+            vocabulary: "hold on　待つ"
         ),
         Phrase(
             japanese: "ということは、今注文しないといけませんか？",
             english: "Does that mean we need to order now?",
             alternatives: ["So do we have to order now?", "Does that mean we have to order now?", "Do we need to order now?"],
-            point: "Does that mean …? のあとは、主語と動詞を普通の文と同じ順番にします。"
+            point: "Does that mean …? のあとは、主語と動詞を普通の文と同じ順番にします。",
+            vocabulary: "order　注文する"
         ),
         Phrase(
             japanese: "今向かっています。",
             english: "I'm on my way.",
             alternatives: ["I am on my way.", "I'm heading there now."],
-            point: "on my way は移動中という意味です。行き先も伝えるなら to the office のように続けます。"
+            point: "on my way は移動中という意味です。行き先も伝えるなら to the office のように続けます。",
+            vocabulary: "on my way　向かっている途中で"
         ),
         Phrase(
             japanese: "後で連絡します。",
             english: "I'll get back to you later.",
             alternatives: ["I will get back to you later.", "I'll call you later.", "I'll contact you later."],
-            point: "get back to you は、確認してから返事をするときにも使えます。"
+            point: "get back to you は、確認してから返事をするときにも使えます。",
+            vocabulary: "get back to　折り返し連絡する"
         ),
     ]
 

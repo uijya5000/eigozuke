@@ -3,6 +3,7 @@ import AVFoundation
 import Combine
 import MediaPlayer
 import UIKit
+import CryptoKit
 
 @MainActor
 final class AudioEngine: NSObject, ObservableObject {
@@ -22,8 +23,75 @@ final class AudioEngine: NSObject, ObservableObject {
         }
     }
     @Published var repeatMode = 0 { didSet { setPlaybackLimit() } }
+    @Published var shuffle = false {
+        didSet { rebuildOrder(); setPlaybackLimit() }
+    }
+    @Published private(set) var downloads = 0
+    private var order = [Int]()
+    private var lastSaved = -1
+    private var restoredOffset: Double?
+    private var sampleRate: Double?
+    private var remote: ((LessonAction) -> Void)?
+    var reserved: Bool { remote != nil }
 
-    var speech: (@MainActor (String) async throws -> Data)? {
+    func reserveForLesson(_ handler: @escaping (LessonAction) -> Void) {
+        pause()
+        endPlayback()
+        remote = handler
+        setRemoteControlsEnabled(true)
+        MPRemoteCommandCenter.shared().changePlaybackPositionCommand.isEnabled = false
+    }
+
+    func releaseLesson() {
+        guard reserved else { return }
+        remote = nil
+        setRemoteControlsEnabled(false)
+        MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
+        library.clearConversation()
+    }
+
+    func speechData(_ text: String, voice: String?, ephemeral: Bool) async throws -> Data {
+        try await library.speechData(text, voice: voice, ephemeral: ephemeral)
+    }
+
+    func saveOffline(_ tracks: [AudioTrack], regenerate: Bool) async throws {
+        guard downloads == 0, !reserved else { throw AudioFailure.busy }
+        if tracks == self.tracks { pause(); endPlayback(); deck = nil }
+        downloads += 1
+        defer { downloads -= 1 }
+        try await library.saveOffline(tracks, regenerate: regenerate)
+    }
+
+    func hasOffline(_ tracks: [AudioTrack]) -> Bool { library.hasOffline(tracks) }
+    func removeOffline(_ tracks: [AudioTrack], keeping: [AudioTrack] = []) {
+        if tracks == self.tracks { pause(); endPlayback(); deck = nil }
+        library.removeOffline(tracks, keeping: keeping)
+    }
+
+    private var positionKey: String? {
+        guard tracks.indices.contains(index) else { return nil }
+        let track = tracks[index]
+        let text = track.japanese + "\n" + track.english + "\n" + (track.voice ?? "")
+        return "offset." + SHA256.hash(data: Data(text.utf8)).map { String(format: "%02x", $0) }.joined()
+    }
+
+    private func persistPosition() {
+        guard !sampling, !reserved, duration > 0, let key = positionKey else { return }
+        UserDefaults.standard.set(elapsed, forKey: key)
+        lastSaved = Int(elapsed)
+    }
+
+    private func rebuildOrder() {
+        order = Array(tracks.indices)
+        if shuffle { order = [index] + order.filter { $0 != index }.shuffled() }
+    }
+
+    private func adjacent(_ direction: Int) -> Int {
+        guard shuffle, let i = order.firstIndex(of: index) else { return index + direction }
+        return order[(i + direction + order.count) % order.count]
+    }
+
+    var speech: (@MainActor (String, String?) async throws -> Data)? {
         get { library.speech }
         set { library.speech = newValue }
     }
@@ -66,7 +134,7 @@ final class AudioEngine: NSObject, ObservableObject {
         observe(AVAudioSession.interruptionNotification, object: session) { $0.interruption($1) }
         observe(AVAudioSession.routeChangeNotification, object: session) { $0.routeChanged($1) }
         observe(AVAudioSession.mediaServicesWereResetNotification) { engine, _ in engine.resetAudioServices() }
-        observe(UIApplication.didEnterBackgroundNotification) { engine, _ in engine.cancelRecording() }
+        observe(UIApplication.didEnterBackgroundNotification) { engine, _ in engine.persistPosition(); engine.cancelRecording() }
         observePlayer()
         installRemoteCommands()
     }
@@ -88,6 +156,7 @@ final class AudioEngine: NSObject, ObservableObject {
     }
 
     private func resetAudioServices() {
+        guard !reserved else { return }
         // After a media-server reset old player objects cannot be relied on.
         // Keep the selected phrase and wait for the user to explicitly resume.
         cancelRecording()
@@ -108,16 +177,21 @@ final class AudioEngine: NSObject, ObservableObject {
         for observer in observations { NotificationCenter.default.removeObserver(observer) }
     }
 
-    func load(_ tracks: [AudioTrack], at index: Int = 0) {
+    func load(_ tracks: [AudioTrack], at index: Int = 0, restore: Bool = true) {
+        guard !reserved else { return }
         stop()
         deck = nil
         self.tracks = tracks
         self.index = tracks.indices.contains(index) ? index : 0
-        setPosition(0)
+        rebuildOrder()
+        restoredOffset = restore ? positionKey.map { UserDefaults.standard.double(forKey: $0) } : nil
+        setPosition(restoredOffset ?? 0)
+        if duration > 0 { restoredOffset = nil }
     }
 
     func select(_ index: Int, autoplay: Bool) {
-        guard !tracks.isEmpty else { return }
+        guard !reserved, !tracks.isEmpty else { return }
+        restoredOffset = nil
         let destination = (index % tracks.count + tracks.count) % tracks.count
         if player.currentItem != nil, !sampling {
             pause()
@@ -138,18 +212,18 @@ final class AudioEngine: NSObject, ObservableObject {
         }
     }
 
-    func previous() { select(index - 1, autoplay: playing || (loading && !sampling)) }
-    func next() { select(index + 1, autoplay: playing || (loading && !sampling)) }
+    func previous() { select(adjacent(-1), autoplay: playing || (loading && !sampling)) }
+    func next() { select(adjacent(1), autoplay: playing || (loading && !sampling)) }
 
     func toggle() {
         if playing || (loading && !sampling) { pause() } else { play() }
     }
 
     func play() {
-        guard !tracks.isEmpty, !playing, !recording, micRequest == nil else { return }
+        guard !reserved, !tracks.isEmpty, !playing, !recording, downloads == 0, micRequest == nil else { return }
         interrupted = false
         if duration > 0 && elapsed >= duration {
-            if repeatMode != 2 { index = (index + 1) % tracks.count }
+            if repeatMode != 2 { index = (adjacent(1) + tracks.count) % tracks.count }
             setPosition(0)
         }
         if !sampling, player.currentItem != nil {
@@ -174,13 +248,16 @@ final class AudioEngine: NSObject, ObservableObject {
             let deck = try await library.deck(for: tracks)
             try Task.checkCancellation()
             self.deck = deck
-            self.setPosition(self.elapsed)
+            self.setPosition(self.restoredOffset ?? self.elapsed)
+            self.restoredOffset = nil
             return AVPlayerItem(asset: deck.asset)
         }
     }
 
     func pause() {
+        guard !reserved else { return }
         syncPosition()
+        persistPosition()
         interrupted = false
         if sampling || loading {
             endPlayback()
@@ -192,6 +269,8 @@ final class AudioEngine: NSObject, ObservableObject {
     }
 
     func stop() {
+        guard !reserved else { return }
+        if playing { syncPosition(); persistPosition() }
         cancelRecording()
         endPlayback()
         setPosition(0)
@@ -200,6 +279,7 @@ final class AudioEngine: NSObject, ObservableObject {
     func seek(to seconds: Double) {
         guard seconds.isFinite, duration > 0, !sampling else { return }
         setPosition(seconds)
+        persistPosition()
         if player.currentItem != nil { seekPlayer() }
         updateNowPlaying()
     }
@@ -214,8 +294,9 @@ final class AudioEngine: NSObject, ObservableObject {
         }
     }
 
-    func speak(_ text: String) {
+    func speak(_ text: String, speed: Double? = nil) {
         prepare(sample: true) { [library] in try await library.speechItem(text, conversation: true) }
+        sampleRate = speed
     }
 
     func finishConversation() {
@@ -224,7 +305,7 @@ final class AudioEngine: NSObject, ObservableObject {
     }
 
     private func prepare(sample: Bool, create: @escaping @MainActor () async throws -> AVPlayerItem) {
-        guard !recording, micRequest == nil else { return }
+        guard !reserved, !recording, micRequest == nil else { return }
         endPlayback()
         errorMessage = nil
         loading = true
@@ -259,7 +340,7 @@ final class AudioEngine: NSObject, ObservableObject {
                 setPlaybackLimit()
                 seekPlayer()
             }
-            player.playImmediately(atRate: Float(rate))
+            player.playImmediately(atRate: Float(sampleRate ?? rate))
             updateNowPlaying()
         } catch {
             endPlayback()
@@ -284,17 +365,18 @@ final class AudioEngine: NSObject, ObservableObject {
 
     private func setPlaybackLimit() {
         guard !sampling, let cue else { return }
-        player.currentItem?.forwardPlaybackEndTime = repeatMode == 2
+        player.currentItem?.forwardPlaybackEndTime = repeatMode == 2 || shuffle
             ? CMTime(seconds: cue.end, preferredTimescale: 24_000) : .invalid
     }
 
     private func syncPosition() {
         let seconds = player.currentTime().seconds
         guard playing, seekID == nil, let deck, seconds.isFinite else { return }
-        let newIndex = repeatMode == 2 ? index : (deck.cues.lastIndex { $0.start <= seconds } ?? 0)
+        let newIndex = repeatMode == 2 || shuffle ? index : (deck.cues.lastIndex { $0.start <= seconds } ?? 0)
         let changed = newIndex != index
         if changed { index = newIndex }
         setPosition(seconds - deck.cues[index].start)
+        if changed || Int(elapsed) != lastSaved { persistPosition() }
         if changed { updateNowPlaying() }
     }
 
@@ -312,6 +394,8 @@ final class AudioEngine: NSObject, ObservableObject {
     }
 
     private func endPlayback() {
+        guard !reserved else { return }
+        sampleRate = nil
         preparation?.cancel()
         preparation = nil
         status = nil
@@ -335,8 +419,16 @@ final class AudioEngine: NSObject, ObservableObject {
         guard playing else { return }
         // A previous end boundary can fire while a headphone skip is seeking away.
         if seekID != nil && elapsed == 0 { return }
-        if repeatMode != 0 {
-            if repeatMode == 1 { index = 0 }
+        let shuffleNext = shuffle && index != order.last
+        if repeatMode != 0 || shuffleNext {
+            if repeatMode != 2 {
+                if shuffle {
+                    if !shuffleNext { rebuildOrder() }
+                    index = adjacent(1)
+                } else {
+                    index = 0
+                }
+            }
             setPosition(0)
             setPlaybackLimit()
             seekPlayer()
@@ -346,7 +438,7 @@ final class AudioEngine: NSObject, ObservableObject {
             // A completed deck stays available for replay from the lock screen.
             player.pause()
             playing = false
-            index = tracks.count - 1
+            if !shuffle { index = tracks.count - 1 }
             setPosition(deck?.cues[index].duration ?? 0)
             updateNowPlaying()
         }
@@ -373,7 +465,16 @@ private extension AudioEngine {
                 guard event.command.isEnabled else { return .noSuchContent }
                 // Keep successive headset events in arrival order.
                 DispatchQueue.main.async { [weak self] in
-                    guard let self, self.player.currentItem != nil, !self.sampling else { return }
+                    guard let self else { return }
+                    if let remote = self.remote {
+                        if command === center.togglePlayPauseCommand { remote(.toggle) }
+                        if command === center.playCommand { remote(.resume) }
+                        if command === center.pauseCommand { remote(.pause) }
+                        if command === center.previousTrackCommand { remote(.previous) }
+                        if command === center.nextTrackCommand { remote(.next) }
+                        return
+                    }
+                    guard self.player.currentItem != nil, !self.sampling else { return }
                     action(self, event)
                 }
                 return .success
@@ -415,7 +516,7 @@ private extension AudioEngine {
     }
 
     func interruption(_ note: Notification) {
-        guard let type = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt else { return }
+        guard !reserved, let type = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt else { return }
         switch AVAudioSession.InterruptionType(rawValue: type) {
         case .began:
             // A delayed suspension notification belongs to the previous session.
@@ -437,6 +538,7 @@ private extension AudioEngine {
     }
 
     func routeChanged(_ note: Notification) {
+        guard !reserved else { return }
         let reason = note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt
         if reason == AVAudioSession.RouteChangeReason.oldDeviceUnavailable.rawValue {
             pause()
@@ -447,7 +549,7 @@ private extension AudioEngine {
 
 extension AudioEngine: AVAudioRecorderDelegate {
     func startRecording() async throws {
-        guard !recording, micRequest == nil else { return }
+        guard !reserved, !recording, micRequest == nil else { throw AudioFailure.busy }
         endPlayback()
         let request = UUID()
         micRequest = request

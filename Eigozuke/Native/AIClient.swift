@@ -5,14 +5,38 @@ import Security
 struct AIDeck: Decodable {
     let title: String
     let phrases: [Phrase]
+    var summary: String? = nil
 }
 
 struct AIGrade: Decodable {
     let correct: Bool
     let feedback: String
+    var correction: String? = nil
 }
 
-struct AIMessage: Codable {
+struct AICoaching: Decodable, Equatable {
+    let text: String
+    let hint: String
+    let example: String
+    let correction: String
+    let review: String
+    let correct: Bool?
+}
+
+struct AIUsage: Decodable {
+    let provider: String
+    let openAIReady: Bool
+    let textReady: Bool
+    let day: String
+    let used: Int
+    let limit: Int
+    let estimate: Double?
+    let dailyYen: Double?
+
+    var providerName: String { AIClient.providerName(for: provider) }
+}
+
+struct AIMessage: Codable, Equatable {
     let role: String
     let content: String
 }
@@ -37,10 +61,47 @@ struct AIClient {
     private struct Credentials: Codable {
         let url: URL
         let password: String
+        var configurationID: String? = nil
     }
 
     private let credentials: Credentials
     var server: String { credentials.url.absoluteString }
+
+    var configurationID: String { credentials.configurationID ?? server }
+    static let limitKey = "AI.dailyLimit"
+    private static let consentKey = "AI.consent"
+    private var approvedProvider: String? {
+        let record = UserDefaults.standard.dictionary(forKey: Self.consentKey)
+        guard record?["id"] as? String == configurationID,
+              let provider = record?["provider"] as? String,
+              ["deepseek", "kimi"].contains(provider) else { return nil }
+        return provider
+    }
+
+    var consentGranted: Bool { approvedProvider != nil }
+    var providerName: String { Self.providerName(for: approvedProvider ?? "") }
+
+    static func providerName(for id: String) -> String {
+        switch id {
+        case "kimi": return "Kimi（Moonshot AI）"
+        case "deepseek": return "DeepSeek"
+        default: return "未確認"
+        }
+    }
+
+    func approved(_ status: AIUsage) -> Bool { approvedProvider == status.provider }
+
+    func approve(_ status: AIUsage?) {
+        if let status, ["deepseek", "kimi"].contains(status.provider) {
+            UserDefaults.standard.set(["id": configurationID, "provider": status.provider], forKey: Self.consentKey)
+        } else {
+            UserDefaults.standard.removeObject(forKey: Self.consentKey)
+        }
+    }
+
+    func usage() async throws -> AIUsage {
+        try await post("status", [String: String]())
+    }
 
     private static var keychainItem: [String: Any] {
         [
@@ -79,7 +140,7 @@ struct AIClient {
         }
 
         // Save the URL and its password together, including when switching servers.
-        let data = try JSONEncoder().encode(Credentials(url: url, password: pass))
+        let data = try JSONEncoder().encode(Credentials(url: url, password: pass, configurationID: UUID().uuidString))
         let attributes: [String: Any] = [
             kSecValueData as String: data,
             kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
@@ -99,17 +160,24 @@ struct AIClient {
         guard status == errSecSuccess || status == errSecItemNotFound else {
             throw AIError("キーチェーンから接続設定を削除できませんでした。")
         }
+        UserDefaults.standard.removeObject(forKey: Self.consentKey)
     }
 
     func generate(topic: String, notes: String = "", level: String = "standard",
-                  count: Int = 5) async throws -> AIDeck {
+                  count: Int = 5, style: String = "daily", news: NewsArticle? = nil,
+                  focus: String = "") async throws -> AIDeck {
         struct Request: Encodable {
             let topic: String
             let notes: String
             let level: String
             let count: Int
+            let style: String
+            let newsID: String?
+            let focus: String
         }
-        let body = Request(topic: topic, notes: notes, level: level, count: count)
+        let body = Request(topic: news == nil ? topic : "", notes: news == nil ? notes : "",
+                           level: level, count: count, style: style, newsID: news?.id,
+                           focus: news == nil ? focus : "")
         let deck: AIDeck = try await post("phrases", body)
         guard deck.phrases.count == count, !deck.phrases.isEmpty,
               deck.phrases.allSatisfy({ !$0.japanese.isEmpty && !$0.english.isEmpty }) else {
@@ -118,8 +186,8 @@ struct AIClient {
         return deck
     }
 
-    func grade(phrase: Phrase, answer: String) async throws -> AIGrade {
-        try await post("grade", ["japanese": phrase.japanese, "english": phrase.english, "answer": answer])
+    func grade(phrase: Phrase, answer: String, level: String = "standard") async throws -> AIGrade {
+        try await post("grade", ["japanese": phrase.japanese, "english": phrase.english, "answer": answer, "level": level])
     }
 
     func chat(scenario: String, level: String = "standard", history: [AIMessage]) async throws -> String {
@@ -133,8 +201,26 @@ struct AIClient {
         return reply.text
     }
 
-    func speak(_ text: String) async throws -> Data {
-        let body = try JSONEncoder().encode(["text": text])
+    func coach(scenario: String, level: String = "standard", role: String = "",
+               history: [AIMessage], news: NewsArticle? = nil, review: Bool = false) async throws -> AICoaching {
+        struct Request: Encodable {
+            let scenario: String
+            let level: String
+            let role: String
+            let history: [AIMessage]
+            let newsID: String?
+            let review: Bool
+        }
+        return try await post("coach", Request(scenario: news == nil ? scenario : "", level: level, role: role,
+                                                history: Array(history.suffix(12)), newsID: news?.id, review: review))
+    }
+
+    func news(_ action: NewsAction) async throws -> NewsBulletin {
+        try await post("news", action)
+    }
+
+    func speak(_ text: String, voice: String? = nil) async throws -> Data {
+        let body = try JSONEncoder().encode(["text": text, "voice": voice ?? "coral"])
         return try await send("speech", body: body, contentType: "application/json", accept: "audio/mpeg")
     }
 
@@ -169,11 +255,22 @@ struct AIClient {
 
     private func send(_ route: String, body: Data, contentType: String,
                       accept: String = "application/json") async throws -> Data {
+        try Task.checkCancellation()
         let url = credentials.url.appending(path: "api/mobile").appending(path: route)
         var request = URLRequest(url: url, timeoutInterval: 75)
         let allowed = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")
         guard let pass = credentials.password.addingPercentEncoding(withAllowedCharacters: allowed) else {
             throw AIError("練習用パスワードを確認してください。")
+        }
+        if route != "status" && route != "news" {
+            guard let provider = approvedProvider else {
+                throw AIError("設定でAIの送信先を確認し、送信を許可してください。")
+            }
+            let target = (route == "phrases" || route == "grade") ? provider : "openai"
+            let limit = (UserDefaults.standard.object(forKey: Self.limitKey) as? Int) ?? 100
+            request.setValue(target, forHTTPHeaderField: "X-AI-Provider")
+            request.setValue(String(limit), forHTTPHeaderField: "X-Daily-Limit")
+            request.setValue(UUID().uuidString, forHTTPHeaderField: "Idempotency-Key")
         }
         request.httpMethod = "POST"
         request.setValue("Bearer " + pass, forHTTPHeaderField: "Authorization")

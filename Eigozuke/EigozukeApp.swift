@@ -1,17 +1,20 @@
 import SwiftUI
 import Combine
+import WidgetKit
 
 @main
 @MainActor
 struct EigozukeApp: App {
     @StateObject private var study = Study()
     @StateObject private var audio = AudioEngine()
+    @StateObject private var immersion = Immersion()
 
     var body: some Scene {
         WindowGroup {
             RootView()
                 .environmentObject(study)
                 .environmentObject(audio)
+                .environmentObject(immersion)
                 .tint(.brand)
                 .preferredColorScheme(.light)
         }
@@ -19,6 +22,7 @@ struct EigozukeApp: App {
 }
 
 enum Mode: String, CaseIterable {
+    case lesson = "英語漬け"
     case listen = "聞き流し"
     case drill = "反射練習"
     case interval = "定期出題"
@@ -26,6 +30,7 @@ enum Mode: String, CaseIterable {
 
     var icon: String {
         switch self {
+        case .lesson: return "waveform.circle.fill"
         case .listen: return "headphones"
         case .drill: return "mic.fill"
         case .interval: return "clock.fill"
@@ -37,23 +42,27 @@ enum Mode: String, CaseIterable {
 struct RootView: View {
     @EnvironmentObject private var study: Study
     @EnvironmentObject private var audio: AudioEngine
+    @EnvironmentObject private var immersion: Immersion
+    @ObservedObject private var route = LessonRoute.shared
     @Environment(\.scenePhase) private var phase
     @AppStorage("speed") private var speed = 1.0
     @AppStorage("loopMode") private var loopMode = 0
-    @State private var mode: Mode = .listen
+    @State private var mode: Mode = .lesson
+    @State private var playOnArrival = false
     @State private var loaded = false
     @State private var countingFrom: Date?
     private let tick = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
 
     var body: some View {
         VStack(spacing: 0) {
-            header
+            header.disabled(immersion.active)
             Divider()
             TabView(selection: $mode) {
                 ForEach(Mode.allCases, id: \.self) { tab in
                     ZStack {
                         Color.paper.ignoresSafeArea()
                         switch tab {
+                        case .lesson: ImmersionView()
                         case .listen: ListeningView()
                         case .drill: ReflexView()
                         case .interval: IntervalView(active: mode == .interval)
@@ -62,6 +71,7 @@ struct RootView: View {
                     }
                     .tabItem { Label(tab.rawValue, systemImage: tab.icon) }
                     .tag(tab)
+                    .toolbar(immersion.active ? .hidden : .visible, for: .tabBar)
                     .toolbarBackground(.white, for: .tabBar)
                     .toolbarBackground(.visible, for: .tabBar)
                 }
@@ -71,31 +81,48 @@ struct RootView: View {
         .onAppear {
             guard !loaded else { return }
             loaded = true
+            immersion.connect(study: study, player: audio)
+            StudyReminders.refreshIfNeeded(data: study.data)
+            widgetTime()
             if study.data.pending != nil { mode = .interval }
             study.refreshVoice(audio)
             audio.rate = [0.75, 1, 1.25, 1.5].contains(speed) ? speed : 1
             audio.repeatMode = (0...2).contains(loopMode) ? loopMode : 0
             audio.load(study.deck.tracks, at: study.data.position)
+            routeIfNeeded()
         }
+        .onOpenURL { url in
+            guard url.scheme == "eigozuke" else { return }
+            if url.host == "lesson" { route.destination = .lesson }
+            if url.host == "daily" { route.destination = .today }
+        }
+        .onChange(of: route.destination) { _, _ in routeIfNeeded() }
+        .onChange(of: immersion.openLesson) { _, open in
+            if open { mode = .lesson; immersion.openLesson = false }
+        }
+        .onChange(of: immersion.since) { _, _ in updateTime() }
         .onChange(of: audio.rate) { _, value in speed = value }
         .onChange(of: audio.repeatMode) { _, value in loopMode = value }
         .onChange(of: audio.index) { _, value in
             study.data.positions[study.deck.id] = value
         }
-        .onChange(of: mode) { _, _ in
+        .onChange(of: mode) { _, tab in
+            if immersion.active && tab != .lesson { mode = .lesson; return }
             audio.cancelRecording()
             audio.pause()
+            if tab == .listen && playOnArrival { playOnArrival = false; audio.play() }
         }
         .onChange(of: study.sheet) { _, sheet in
             if sheet != nil { audio.cancelRecording() }
         }
         .onChange(of: phase) { _, newPhase in
             if newPhase == .background { audio.cancelRecording() }
+            if newPhase == .active { StudyReminders.refreshIfNeeded(data: study.data); routeIfNeeded() }
             updateTime()
         }
         .onChange(of: audio.playing) { _, _ in updateTime() }
         .onReceive(tick) { _ in
-            if countingFrom != nil || audio.playing { updateTime() }
+            if countingFrom != nil || audio.playing || immersion.since != nil { updateTime() }
         }
         .sheet(item: $study.sheet) { sheet in
             switch sheet {
@@ -115,20 +142,48 @@ struct RootView: View {
         }
     }
 
+    private func routeIfNeeded() {
+        guard loaded, let next = route.destination else { return }
+        route.destination = nil
+        guard !immersion.active, !audio.recording, study.sheet == nil else { return }
+        switch next {
+        case .lesson: mode = .lesson
+        case .today, .listen:
+            study.select(Deck.basic.id, audio: audio)
+            if next == .today {
+                audio.select(StudyWidgetData.phrase(on: Date()), autoplay: false)
+            } else if mode == .listen {
+                audio.play()
+            } else { playOnArrival = true }
+            mode = .listen
+        }
+    }
+
+    private func widgetTime() {
+        guard let shared = StudyWidgetData.defaults else { return }
+        let minutes = study.data.stats.seconds / 60
+        let date = shared.object(forKey: "date") as? Date ?? .distantPast
+        guard shared.integer(forKey: "minutes") != minutes || !Calendar.current.isDateInToday(date) else { return }
+        shared.set(minutes, forKey: "minutes")
+        shared.set(Date(), forKey: "date")
+        WidgetCenter.shared.reloadTimelines(ofKind: "DailyEnglish")
+    }
+
     private func updateTime() {
         let now = Date()
         if !Calendar.current.isDate(study.data.stats.date, inSameDayAs: now) {
-            study.data.stats.startDayIfNeeded(now)
+            study.data.startDayIfNeeded(now)
             countingFrom = nil
         }
         if let start = countingFrom {
             let elapsed = max(0, Int(now.timeIntervalSince(start)))
             if elapsed > 0 {
-                study.data.stats.seconds += elapsed
+                study.recordTime(elapsed)
                 countingFrom = start.addingTimeInterval(Double(elapsed))
             }
         }
-        countingFrom = audio.playing ? (countingFrom ?? now) : nil
+        countingFrom = (audio.playing || immersion.since != nil) ? (countingFrom ?? now) : nil
+        widgetTime()
     }
 
     private var header: some View {
@@ -138,7 +193,7 @@ struct RootView: View {
                 .lineLimit(1).minimumScaleFactor(0.7)
             Spacer(minLength: 0)
             Button {
-                study.data.stats.startDayIfNeeded()
+                study.data.startDayIfNeeded()
                 study.sheet = .stats
             } label: {
                 HStack(spacing: 5) {
