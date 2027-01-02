@@ -1,64 +1,54 @@
-name: Eigozuke internal TestFlight 1.0 (2)
+name: Eigozuke internal TestFlight
 
 on:
   push:
     branches: [testflight-1-0-1]
-    paths:
-      - .github/workflows/testflight.yml
-      - scripts/testflight.mjs
-      - scripts/testflight.test.mjs
 
 permissions:
   contents: read
   actions: read
 
-concurrency:
-  group: eigozuke-internal-testflight
-  cancel-in-progress: false
-
-env:
-  TESTED_REVISION: f3877585dc2e746aa087ab50afa3f42a4675d16e
-  TEST_RUN: '53247514625'
-
 jobs:
   verify:
-    if: github.repository == 'uijya5000/eigozuke' && github.ref == 'refs/heads/testflight-1-0-1'
+    if: >-
+      github.repository == 'uijya5000/eigozuke' &&
+      github.ref == 'refs/heads/testflight-1-0-1' &&
+      github.actor == github.repository_owner && github.triggering_actor == github.repository_owner &&
+      !github.event.forced && !github.event.created && !github.event.deleted
     runs-on: ubuntu-latest
     timeout-minutes: 25
+    outputs:
+      upload: ${{ steps.gate.outputs.upload }}
+      revision: ${{ steps.gate.outputs.revision }}
+      build: ${{ steps.gate.outputs.build }}
+      version: ${{ steps.gate.outputs.version }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
           fetch-depth: 0
-      - name: Verify pinned source and internal-only export options
-        run: |
-          set -euo pipefail
-          git diff --exit-code "$TESTED_REVISION" HEAD -- Eigozuke EigozukeWidgets EigozukeTests Eigozuke.xcodeproj
-          node --test scripts/testflight.test.mjs
-      - name: Require successful native tests for this exact build
+      - run: node --test scripts/testflight.test.mjs
+      - name: Match the app, widget and tests to successful native CI
+        id: gate
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          for attempt in {1..80}; do
-            run=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$TEST_RUN")
-            jq -e --arg sha "$TESTED_REVISION" '.head_sha == $sha and .head_branch == "ios" and .path == ".github/workflows/ios.yml"' <<<"$run" >/dev/null
-            if [ "$(jq -r .status <<<"$run")" = completed ]; then
-              jq -e '.conclusion == "success"' <<<"$run" >/dev/null
-              echo "Passed iPhone build and simulator checks for $TESTED_REVISION" >> "$GITHUB_STEP_SUMMARY"
-              exit 0
-            fi
-            sleep 15
-          done
-          exit 1
+          PREVIOUS_REVISION: ${{ github.event.before }}
+        run: node scripts/release-gate.mjs
 
   distribute:
     needs: verify
+    if: needs.verify.outputs.upload == 'true' && github.triggering_actor == github.repository_owner
     runs-on: macos-15
     timeout-minutes: 30
     environment: testflight-eigozuke-1
+    concurrency:
+      group: eigozuke-internal-testflight
+      cancel-in-progress: false
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
+      TESTED_REVISION: ${{ needs.verify.outputs.revision }}
+      BUILD_NUMBER: ${{ needs.verify.outputs.build }}
+      APP_VERSION: ${{ needs.verify.outputs.version }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -67,19 +57,20 @@ jobs:
       - name: Archive and validate the iPhone app and widget
         run: |
           set -euo pipefail
+          test "$(git rev-parse refs/remotes/origin/testflight-1-0-1)" = "$GITHUB_SHA"
           git diff --exit-code "$TESTED_REVISION" HEAD -- Eigozuke EigozukeWidgets EigozukeTests Eigozuke.xcodeproj
           xcodebuild -quiet -project Eigozuke.xcodeproj -scheme Eigozuke \
             -configuration Release -destination 'generic/platform=iOS' \
             -derivedDataPath "$RUNNER_TEMP/DerivedData" \
             -archivePath "$RUNNER_TEMP/Eigozuke.xcarchive" \
-            CODE_SIGNING_ALLOWED=NO CURRENT_PROJECT_VERSION=2 archive
+            CODE_SIGNING_ALLOWED=NO archive
           app="$RUNNER_TEMP/Eigozuke.xcarchive/Products/Applications/Eigozuke.app"
           widget="$app/PlugIns/EigozukeWidgets.appex"
           test "$(plutil -extract CFBundleIdentifier raw "$app/Info.plist")" = com.uijya5000.eigozuke
           test "$(plutil -extract CFBundleIdentifier raw "$widget/Info.plist")" = com.uijya5000.eigozuke.widgets
           for target in "$app" "$widget"; do
-            test "$(plutil -extract CFBundleShortVersionString raw "$target/Info.plist")" = 1.0
-            test "$(plutil -extract CFBundleVersion raw "$target/Info.plist")" = 2
+            test "$(plutil -extract CFBundleShortVersionString raw "$target/Info.plist")" = "$APP_VERSION"
+            test "$(plutil -extract CFBundleVersion raw "$target/Info.plist")" = "$BUILD_NUMBER"
             plutil -lint "$target/PrivacyInfo.xcprivacy"
           done
           test "$(find "$app" -name '*.m4a' | wc -l)" -eq 19

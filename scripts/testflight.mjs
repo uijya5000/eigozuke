@@ -6,7 +6,6 @@ import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
 const bundle = 'com.uijya5000.eigozuke'
-const number = '2'
 class ReleaseError extends Error {}
 
 export function signingInfo(input) {
@@ -44,14 +43,17 @@ async function lookup(route, params, config, request) {
   return data
 }
 
-export async function preflight(config, request = fetch) {
+export async function preflight(config, number, request = fetch) {
+  if (typeof number !== 'string' || !/^[1-9]\d{0,8}$/.test(number)) {
+    throw new ReleaseError('Missing or invalid TestFlight build number.')
+  }
   const apps = await lookup('apps', {'filter[bundleId]': bundle, 'fields[apps]': 'bundleId'}, config, request)
   const app = apps[0]
   if (apps.length !== 1 || app?.attributes?.bundleId !== bundle || !/^\d+$/.test(app.id)) {
     throw new ReleaseError('Expected one existing Eigozuke app in this team. Check the Apple app record.')
   }
   const builds = await lookup('builds', {'filter[app]': app.id, 'filter[version]': number, limit: '1'}, config, request)
-  if (builds.length) throw new ReleaseError('Build 2 already exists. Review TestFlight before uploading again.')
+  if (builds.length) throw new ReleaseError('Build ' + number + ' already exists. Review TestFlight before uploading again.')
   return app.id
 }
 
@@ -107,10 +109,13 @@ async function main() {
   const input = process.env.ASC_SIGNING_B64
   delete process.env.ASC_SIGNING_B64
   const config = signingInfo(input)
-  const app = await preflight(config)
-  report('Verified existing com.uijya5000.eigozuke and unused build 2 with Apple.')
+  const number = process.env.BUILD_NUMBER
+  const version = process.env.APP_VERSION
+  if (!/^\d+\.\d+(?:\.\d+)?$/.test(version)) throw new ReleaseError('Invalid marketing version.')
+  const app = await preflight(config, number)
+  report('Verified existing com.uijya5000.eigozuke and unused build ' + number + ' with Apple.')
   exportArchive(config)
-  report('Xcode completed the internal TestFlight upload for Eigozuke 1.0 (2).')
+  report('Xcode completed the internal TestFlight upload for Eigozuke ' + version + ' (' + number + ').')
   // Report processing separately, so a delay never invites a duplicate upload.
   for (let n=0; n<12; n++) {
     await new Promise(done=>setTimeout(done,15000))
