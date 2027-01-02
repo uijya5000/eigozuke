@@ -165,6 +165,7 @@ final class Immersion: ObservableObject {
     var liveExample: String { !chatting && deck.bundled ? example : "" }
 
     private let voice: LessonAudio
+    private let sleepUntil: (Date) async throws -> Void
     private weak var study: Study?
     private weak var player: AudioEngine?
     private var services: LessonServices?
@@ -183,8 +184,11 @@ final class Immersion: ObservableObject {
     private var nextAfterPause = false
     private var tempo = 1.0
 
-    init(voice: LessonAudio? = nil) {
+    init(voice: LessonAudio? = nil, sleepUntil: @escaping (Date) async throws -> Void = { due in
+        try await Task.sleep(for: .seconds(max(0, due.timeIntervalSinceNow)))
+    }) {
         self.voice = voice ?? HandsFreeAudio()
+        self.sleepUntil = sleepUntil
         let stored = UserDefaults.standard.data(forKey: "lesson.settings") ?? Data()
         config = (try? JSONDecoder().decode(LessonSettings.self, from: stored)) ?? LessonSettings()
         self.voice.onCommand = { [weak self] text in
@@ -391,7 +395,7 @@ final class Immersion: ObservableObject {
     private func waitIfNeeded() async throws {
         if let due = progress.due {
             transition(.waiting)
-            try await Task.sleep(for: .seconds(max(0, due.timeIntervalSinceNow)))
+            try await sleepUntil(due)
             try check()
             progress.clearWait()
         }

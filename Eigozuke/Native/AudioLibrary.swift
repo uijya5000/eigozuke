@@ -84,6 +84,31 @@ final class AudioLibrary {
         return (ephemeral ? conversationFolder : folder).appending(path: token + ".mp3")
     }
 
+    // Build 1 cached Coral by text alone. Preserve those recordings when
+    // a user upgrades, without exposing them to another voice or conversation.
+    func migrate(_ tracks: [AudioTrack], from legacy: URL) throws {
+        let fs = FileManager.default
+        guard fs.fileExists(atPath: legacy.path) else { return }
+        var directory = folder
+        try fs.createDirectory(at: directory, withIntermediateDirectories: true)
+        var flags = URLResourceValues()
+        flags.isExcludedFromBackup = true
+        try directory.setResourceValues(flags)
+        for track in tracks where track.bundledCue == nil && (track.voice ?? "coral") == "coral" {
+            for text in [track.japanese, track.english] {
+                let key = SHA256.hash(data: Data(text.utf8)).map { String(format: "%02x", $0) }.joined()
+                let old = legacy.appending(path: key + ".mp3")
+                let destination = fileURL(text, voice: track.voice)
+                guard fs.fileExists(atPath: old.path) else { continue }
+                if fs.fileExists(atPath: destination.path) {
+                    try fs.removeItem(at: old)
+                } else {
+                    try fs.moveItem(at: old, to: destination)
+                }
+            }
+        }
+    }
+
     func hasOffline(_ tracks: [AudioTrack]) -> Bool {
         !tracks.isEmpty && tracks.allSatisfy { track in
             track.bundledCue != nil || [track.japanese, track.english].allSatisfy {

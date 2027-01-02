@@ -62,6 +62,14 @@ final class AudioEngine: NSObject, ObservableObject {
         try await library.saveOffline(tracks, regenerate: regenerate)
     }
 
+    func migrateSpeech(_ tracks: [AudioTrack]) {
+        do {
+            try library.migrate(tracks, from: URL.cachesDirectory.appending(path: "Speech", directoryHint: .isDirectory))
+        } catch {
+            errorMessage = "以前の音声を移行できませんでした。空き容量とオフライン保存の状態を確認してください。"
+        }
+    }
+
     func hasOffline(_ tracks: [AudioTrack]) -> Bool { library.hasOffline(tracks) }
     func removeOffline(_ tracks: [AudioTrack], keeping: [AudioTrack] = []) {
         if tracks == self.tracks { pause(); endPlayback(); deck = nil }

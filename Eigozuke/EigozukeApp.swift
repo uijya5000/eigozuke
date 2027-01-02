@@ -86,6 +86,7 @@ struct RootView: View {
             widgetTime()
             if study.data.pending != nil { mode = .interval }
             study.refreshVoice(audio)
+            audio.migrateSpeech(study.data.custom.flatMap(\.tracks))
             audio.rate = [0.75, 1, 1.25, 1.5].contains(speed) ? speed : 1
             audio.repeatMode = (0...2).contains(loopMode) ? loopMode : 0
             audio.load(study.deck.tracks, at: study.data.position)

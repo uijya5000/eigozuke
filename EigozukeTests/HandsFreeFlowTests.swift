@@ -269,6 +269,68 @@ final class HandsFreeFlowTests: XCTestCase {
     }
 
     @MainActor
+    func testPeriodicThreeCorrectWithWrongAnswerAtBothAcceptanceIntervals() async throws {
+        let saved = UserDefaults.standard.data(forKey: "lesson.settings")
+        defer { UserDefaults.standard.set(saved, forKey: "lesson.settings") }
+        for interval in [30, 300] {
+            let audio = FlowAudio()
+            let phrases = Lessons.basics
+            audio.replies = [phrases[0].english, "That is not my answer.", phrases[2].english, phrases[3].english]
+            var waits = 0
+            let session = Immersion(voice: audio, sleepUntil: { due in
+                // Accelerate just the wait, after really finishing the example.
+                XCTAssertEqual(audio.spoken.last, phrases[waits].english)
+                XCTAssertEqual(due.timeIntervalSinceNow, Double(interval), accuracy: 1)
+                waits += 1
+            })
+            session.config = LessonSettings()
+            session.config.interval = interval
+            session.config.goal = 3
+            session.config.systemVoice = true
+            session.begin(deck: .basic, order: [0, 1, 2, 3], services: services(grade: { _, _, _ in
+                (false, "別の意味になります。")
+            }))
+            try await waitFor { session.phase == .finished }
+            XCTAssertEqual(waits, 3)
+            XCTAssertEqual(session.progress.attempts, 4)
+            XCTAssertEqual(session.progress.correct, 3)
+            XCTAssertEqual(audio.stops, 1)
+            XCTAssertNil(session.progress.due)
+            XCTAssertFalse(session.microphone)
+        }
+    }
+
+    @MainActor
+    func testNewsConversationUsesSelectedSourceButHidesItOnLockScreen() async throws {
+        let article = NewsArticle(id: "t", title: "Example verified headline", source: "Test source",
+                                  publishedAt: "2026-01-01", fetchedAt: "2026-01-01",
+                                  url: "https://example.org/test", topic: "Finance")
+        let audio = FlowAudio()
+        let session = makeSession(audio)
+        defer { session.reset() }
+        session.config.kind = .conversation
+        session.scene = ChatScene(name: "ニュース", scenario: "discussion", role: "colleague", news: article)
+        audio.replies = ["I think so too."]
+        let api = services(chat: { scene, _, history in
+            XCTAssertEqual(scene.news, article)
+            return AICoaching(text: history.isEmpty ? "Do you agree?" : "Why?",
+                              hint: "理由", example: "Because it costs less.",
+                              correction: history.isEmpty ? "" : "I agree.", review: "",
+                              correct: history.isEmpty ? nil : true)
+        })
+        session.begin(deck: .basic, order: [0], services: api)
+        try await waitFor { audio.timeouts.count == 2 }
+        XCTAssertEqual(audio.spoken, ["Do you agree?", "I agree.", "Why?"])
+        XCTAssertEqual(session.progress.correct, 1)
+        XCTAssertEqual(session.corrections, ["I agree."])
+        XCTAssertEqual(session.liveQuestion, "")
+        XCTAssertEqual(session.liveExample, "")
+        audio.onCommand?("Stop")
+        XCTAssertEqual(session.phase, .finished)
+        XCTAssertNil(session.scene)
+    }
+
+    @MainActor
     func testVoiceStopOverridesGoalDuringConversationFeedback() async throws {
         let audio = FlowAudio()
         let session = makeSession(audio)

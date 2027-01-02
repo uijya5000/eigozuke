@@ -1,4 +1,5 @@
 import AVFoundation
+import CryptoKit
 import XCTest
 @testable import Eigozuke
 
@@ -104,6 +105,29 @@ final class ImmersionTests: XCTestCase {
         XCTAssertEqual(count, 4)
         source.removeOffline([track], keeping: [])
         XCTAssertFalse(offline.hasOffline([track]))
+    }
+
+    @MainActor
+    func testExistingDownloadsMigrateWithoutAnotherTTSRequest() async throws {
+        let library = AudioLibrary()
+        let old = URL.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: old, withIntermediateDirectories: true)
+        let track = AudioTrack(japanese: "音声の移行", english: "Migrate the saved lesson.")
+        defer {
+            try? FileManager.default.removeItem(at: old)
+            library.removeOffline([track], keeping: [])
+        }
+        let file = try XCTUnwrap(Bundle.main.url(forResource: "approval-example", withExtension: "m4a"))
+        let sample = try Data(contentsOf: file)
+        for text in [track.japanese, track.english] {
+            let digest = SHA256.hash(data: Data(text.utf8)).map { String(format: "%02x", $0) }.joined()
+            try sample.write(to: old.appending(path: digest + ".mp3"))
+        }
+        try library.migrate([track], from: old)
+        XCTAssertTrue(library.hasOffline([track]))
+        XCTAssertFalse(library.hasOffline([AudioTrack(japanese: track.japanese, english: track.english, voice: "nova")]))
+        let data = try await library.speechData(track.english, voice: "coral", ephemeral: false)
+        XCTAssertEqual(sample, data)
     }
 
     func testWidgetConfigurationAndRotation() {
