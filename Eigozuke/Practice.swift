@@ -3,6 +3,8 @@ import SwiftUI
 struct ReflexView: View {
     @EnvironmentObject private var study: Study
     @EnvironmentObject private var audio: AudioEngine
+    @EnvironmentObject private var immersion: Immersion
+    @AppStorage("drillAudio") private var readExamples = true
 
     var body: some View {
         let i = min(audio.index, study.deck.phrases.count - 1)
@@ -10,12 +12,19 @@ struct ReflexView: View {
         ScrollView {
             VStack(spacing: 16) {
                 DeckBar()
+                Button {
+                    immersion.openReflex()
+                } label: {
+                    Label("ハンズフリーで反射練習", systemImage: "waveform")
+                }.buttonStyle(ActionStyle()).disabled(audio.recording)
+                Text("発話までの時間・回答時間・途中の無音はハンズフリーで記録します。発音や流暢さの点数は推測しません。")
+                    .supportText()
                 VStack(spacing: 0) {
                     PhraseCover(index: i)
                     ExerciseView(phrase: study.deck.phrases[i],
                                  promptAudio: { audio.playSample(track, english: false) },
                                  exampleAudio: { audio.playSample(track, english: true) },
-                                 next: { audio.select(i + 1, autoplay: false) })
+                                 next: { advance(from: i) }, deck: study.deck)
                         .id("\(study.deck.id)/\(i)")
                 }.panel()
                 HStack {
@@ -30,8 +39,20 @@ struct ReflexView: View {
                     }
                 }.font(.subheadline.weight(.medium)).frame(minHeight: 44)
                     .disabled(audio.recording)
+                Toggle("判定後のお手本と次の問題を読み上げる", isOn: $readExamples)
+                    .font(.subheadline)
             }.padding(16).frame(maxWidth: 600).frame(maxWidth: .infinity)
         }.scrollDismissesKeyboard(.interactively)
+    }
+
+    private func advance(from index: Int) {
+        let deck = study.deck
+        let due = study.data.reviewIndices(in: deck).first { $0 != index }
+        let next = due ?? (index + 1) % deck.phrases.count
+        audio.select(next, autoplay: false)
+        if readExamples && (audio.hasOffline(deck.tracks) || study.client?.consentGranted == true) {
+            audio.playSample(deck.tracks[next], english: false)
+        }
     }
 }
 
@@ -40,6 +61,7 @@ struct ExerciseView: View {
     @EnvironmentObject private var study: Study
     @EnvironmentObject private var audio: AudioEngine
     @AppStorage("gradeAI") private var gradeAI = false
+    @AppStorage("drillAudio") private var readExamples = true
     @State private var answer = ""
     @State private var grade: AIGrade?
     @State private var revealed = false
@@ -54,6 +76,7 @@ struct ExerciseView: View {
     let exampleAudio: () -> Void
     let next: () -> Void
     var solved: (String) -> Void = { _ in }
+    var deck: Deck? = nil
 
     var body: some View {
         VStack(spacing: 18) {
@@ -119,6 +142,9 @@ struct ExerciseView: View {
                     .font(.headline).foregroundStyle(grade.correct ? Color.teal : Color.brand)
                 Text(answer.trimmed).font(.subheadline).foregroundStyle(Color.detail)
                 Text(grade.feedback).font(.subheadline)
+                if let correction = grade.correction, !correction.isEmpty {
+                    Label(correction, systemImage: "pencil").font(.subheadline)
+                }
             }
             Text("お手本").supportText()
             Text(phrase.english).font(.title3.bold()).foregroundStyle(Color.brand)
@@ -127,6 +153,7 @@ struct ExerciseView: View {
                     .font(.subheadline.bold())
             }
             Text(phrase.point).supportText()
+            PhraseDetails(phrase: phrase, deck: deck)
             if let alternative = phrase.alternatives.first {
                 Text("別の言い方　\(alternative)").supportText()
             }
@@ -150,7 +177,7 @@ struct ExerciseView: View {
         guard !text.isEmpty, grading == nil else { return }
         if phrase.matches(text) {
             finish(AIGrade(correct: true, feedback: "自然な表現です。"))
-        } else if gradeAI, let client = study.client {
+        } else if gradeAI, let client = study.client, client.consentGranted {
             grading = Task { @MainActor in
                 defer { grading = nil }
                 do {
@@ -168,7 +195,11 @@ struct ExerciseView: View {
 
     private func finish(_ result: AIGrade) {
         grade = result
-        study.record(correct: result.correct, periodic: periodic)
+        study.record(correct: result.correct, periodic: periodic, phrase: phrase)
+        if readExamples && !periodic &&
+            (meeting != nil || deck.map { audio.hasOffline($0.tracks) } == true || study.client?.consentGranted == true) {
+            exampleAudio()
+        }
         if result.correct { solved(result.feedback) }
     }
 }
@@ -199,7 +230,7 @@ struct VoiceInput: View {
                     Label("マイクで答える", systemImage: "mic.fill")
                 }.buttonStyle(ActionStyle(primary: false))
             }
-            if study.client == nil {
+            if study.client?.consentGranted != true {
                 Button("音声入力にはAI接続の設定が必要です") { study.sheet = .settings }
                     .font(.caption)
             } else {
@@ -212,7 +243,7 @@ struct VoiceInput: View {
     }
 
     private func record() {
-        guard let client = study.client else {
+        guard let client = study.client, client.consentGranted else {
             study.sheet = .settings
             return
         }

@@ -3,6 +3,7 @@ import SwiftUI
 struct ListeningView: View {
     @EnvironmentObject private var study: Study
     @EnvironmentObject private var audio: AudioEngine
+    @AppStorage("shuffle") private var shuffle = false
     @AppStorage("showEnglish") private var showEnglish = true
     @State private var revealed = false
     @State private var seekTime: Double?
@@ -33,7 +34,7 @@ struct ListeningView: View {
                             }
                             stages
                             if !study.deck.bundled {
-                                Text(audio.loading ? "OpenAIの音声を準備中…" : "初回は全フレーズの日英音声をOpenAIで生成します。")
+                                Text(audio.loading ? "音声を準備中…" : audio.hasOffline(study.deck.tracks) ? "オフライン再生できます" : "初回は全フレーズの日英音声をOpenAIで生成し、端末に保存します。")
                                     .supportText()
                             }
                         }
@@ -42,6 +43,7 @@ struct ListeningView: View {
                     DisclosureGroup(isExpanded: $showPoint) {
                         VStack(alignment: .leading, spacing: 9) {
                             Text(phrase.point).font(.subheadline)
+                            PhraseDetails(phrase: phrase, deck: study.deck)
                             if let another = phrase.alternatives.first {
                                 Text(another).font(.subheadline.weight(.medium))
                                     .foregroundStyle(Color.brand)
@@ -57,6 +59,8 @@ struct ListeningView: View {
                     .frame(maxWidth: 600).frame(maxWidth: .infinity)
             }
         }
+        .onAppear { audio.shuffle = shuffle }
+        .onChange(of: shuffle) { _, value in audio.shuffle = value }
         .onChange(of: current) { _, _ in revealed = false; seekTime = nil }
         .onChange(of: study.deck.id) { _, _ in
             revealed = false
@@ -181,8 +185,12 @@ struct ListeningView: View {
     private func queue(_ proxy: ScrollViewProxy) -> some View {
         VStack(spacing: 0) {
             HStack {
-                Label("フレーズ一覧", systemImage: "list.bullet")
-                    .font(.headline)
+                Text("フレーズ一覧").font(.headline)
+                Button { shuffle.toggle() } label: {
+                    Image(systemName: "shuffle").frame(width: 44, height: 44)
+                        .foregroundStyle(shuffle ? Color.white : Color.detail)
+                        .background(shuffle ? Color.brand : Color.clear, in: Circle())
+                }.accessibilityLabel("シャッフル").accessibilityValue(shuffle ? "オン" : "オフ")
                 Spacer()
                 Button {
                     favoritesOnly.toggle()

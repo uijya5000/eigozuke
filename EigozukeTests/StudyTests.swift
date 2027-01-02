@@ -262,7 +262,7 @@ final class ListeningTests: XCTestCase {
     @MainActor
     func testLockedPlaybackUsesOneLocalAssetWithNoNetwork() async throws {
         let library = AudioLibrary()
-        library.speech = { _ in
+        library.speech = { _, _ in
             XCTFail("The bundled lesson must not request generated speech.")
             throw AudioFailure.missingSpeech
         }

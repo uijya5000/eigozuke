@@ -1,94 +1,90 @@
-name: Eigozuke internal TestFlight 1.0 (1)
+name: Eigozuke internal TestFlight 1.0 (2)
 
 on:
   push:
     branches: [testflight-1-0-1]
-    paths: [.github/workflows/testflight.yml]
+    paths:
+      - .github/workflows/testflight.yml
+      - scripts/testflight.mjs
+      - scripts/testflight.test.mjs
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
   group: eigozuke-internal-testflight
   cancel-in-progress: false
 
+env:
+  TESTED_REVISION: f3877585dc2e746aa087ab50afa3f42a4675d16e
+  TEST_RUN: '53247514625'
+
 jobs:
-  distribute:
+  verify:
     if: github.repository == 'uijya5000/eigozuke' && github.ref == 'refs/heads/testflight-1-0-1'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Verify pinned source and internal-only export options
+        run: |
+          set -euo pipefail
+          git diff --exit-code "$TESTED_REVISION" HEAD -- Eigozuke EigozukeWidgets EigozukeTests Eigozuke.xcodeproj
+          node --test scripts/testflight.test.mjs
+      - name: Require successful native tests for this exact build
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          for attempt in {1..80}; do
+            run=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$TEST_RUN")
+            jq -e --arg sha "$TESTED_REVISION" '.head_sha == $sha and .head_branch == "ios" and .path == ".github/workflows/ios.yml"' <<<"$run" >/dev/null
+            if [ "$(jq -r .status <<<"$run")" = completed ]; then
+              jq -e '.conclusion == "success"' <<<"$run" >/dev/null
+              echo "Passed iPhone build and simulator checks for $TESTED_REVISION" >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            sleep 15
+          done
+          exit 1
+
+  distribute:
+    needs: verify
     runs-on: macos-15
     timeout-minutes: 30
     environment: testflight-eigozuke-1
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
-      SOURCE_SHA: a7ec5597b8879b9f5aab75025aea1fc7f7656186
     steps:
-      - name: Fetch the tested iOS revision
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Archive and validate the iPhone app and widget
         run: |
           set -euo pipefail
-          git init -q
-          git fetch --depth=1 --no-tags https://github.com/uijya5000/eigozuke.git "$SOURCE_SHA"
-          git checkout --detach FETCH_HEAD
-          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
-
-      - name: Archive the iPhone release for cloud signing
-        run: |
-          set -euo pipefail
-          xcodebuild -version
+          git diff --exit-code "$TESTED_REVISION" HEAD -- Eigozuke EigozukeWidgets EigozukeTests Eigozuke.xcodeproj
           xcodebuild -quiet -project Eigozuke.xcodeproj -scheme Eigozuke \
             -configuration Release -destination 'generic/platform=iOS' \
             -derivedDataPath "$RUNNER_TEMP/DerivedData" \
             -archivePath "$RUNNER_TEMP/Eigozuke.xcarchive" \
-            CODE_SIGNING_ALLOWED=NO CURRENT_PROJECT_VERSION=1 archive
-          info="$RUNNER_TEMP/Eigozuke.xcarchive/Products/Applications/Eigozuke.app/Info.plist"
-          test "$(plutil -extract CFBundleIdentifier raw "$info")" = com.uijya5000.eigozuke
-          test "$(plutil -extract CFBundleShortVersionString raw "$info")" = 1.0
-          test "$(plutil -extract CFBundleVersion raw "$info")" = 1
-
-      - name: Sign with Apple and upload to internal TestFlight only
+            CODE_SIGNING_ALLOWED=NO CURRENT_PROJECT_VERSION=2 archive
+          app="$RUNNER_TEMP/Eigozuke.xcarchive/Products/Applications/Eigozuke.app"
+          widget="$app/PlugIns/EigozukeWidgets.appex"
+          test "$(plutil -extract CFBundleIdentifier raw "$app/Info.plist")" = com.uijya5000.eigozuke
+          test "$(plutil -extract CFBundleIdentifier raw "$widget/Info.plist")" = com.uijya5000.eigozuke.widgets
+          for target in "$app" "$widget"; do
+            test "$(plutil -extract CFBundleShortVersionString raw "$target/Info.plist")" = 1.0
+            test "$(plutil -extract CFBundleVersion raw "$target/Info.plist")" = 2
+            plutil -lint "$target/PrivacyInfo.xcprivacy"
+          done
+          test "$(find "$app" -name '*.m4a' | wc -l)" -eq 19
+          test -f "$app/Assets.car"
+      - name: Check existing Apple registration and upload for internal TestFlight
         env:
           ASC_SIGNING_B64: ${{ secrets.ASC_SIGNING_B64 }}
-        run: |
-          set -euo pipefail
-          umask 077
-          python3 -I - <<'PY'
-          import base64, os, pathlib, plistlib, re, subprocess, sys, tempfile
-
-          root = pathlib.Path(os.environ["RUNNER_TEMP"])
-          try:
-              raw = base64.b64decode(os.environ.pop("ASC_SIGNING_B64"), validate=True)
-              team, issuer, kid, pem = raw.decode("ascii").split("\n", 3)
-              if not (re.fullmatch("[A-Z0-9]{10}", team) and re.fullmatch("[A-Z0-9]{10}", kid)
-                      and re.fullmatch("[a-fA-F0-9-]{36}", issuer)
-                      and pem.startswith("-----BEGIN PRIVATE KEY-----")):
-                  raise ValueError
-          except (ValueError, KeyError):
-              sys.exit("Missing or invalid distribution credential.")
-
-          with tempfile.TemporaryDirectory(dir=root) as directory:
-              tmp = pathlib.Path(directory)
-              key = tmp / f"AuthKey_{kid}.p8"
-              key.write_text(pem, encoding="ascii")
-              options = tmp / "ExportOptions.plist"
-              options.write_bytes(plistlib.dumps({
-                  "teamID": team, "method": "app-store-connect", "destination": "upload",
-                  "signingStyle": "automatic", "testFlightInternalTestingOnly": True,
-                  "manageAppVersionAndBuildNumber": False, "uploadSymbols": True,
-              }))
-              result = subprocess.run([
-                  "xcodebuild", "-exportArchive", "-archivePath", str(root / "Eigozuke.xcarchive"),
-                  "-exportOptionsPlist", str(options), "-exportPath", str(tmp / "Export"),
-                  "-allowProvisioningUpdates", "-authenticationKeyPath", str(key),
-                  "-authenticationKeyID", kid, "-authenticationKeyIssuerID", issuer,
-              ], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-              if result.returncode:
-                  # Keep the complete Xcode log private on the ephemeral runner.
-                  for line in result.stdout.decode(errors="replace").splitlines():
-                      if re.match(r"(?i)^\s*(error:|warning:|validation failed|ITMS-)", line):
-                          for private in [team, issuer, kid, *pem.splitlines()]:
-                              if private:
-                                  line = line.replace(private, "[redacted]")
-                          line = re.sub(r"[\w.+-]+@[\w.-]+|[A-Za-z0-9_+/=-]{24,}", "[redacted]", line)
-                          print("Xcode:", line[:400])
-                  sys.exit("Signing or upload failed.")
-          print("Xcode completed the internal TestFlight upload for 1.0 (1).")
-          PY
+        run: node scripts/testflight.mjs
